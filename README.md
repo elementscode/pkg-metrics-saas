@@ -102,7 +102,7 @@ today's.
 
 | Function | Result |
 |---|---|
-| `mrr(asOf?: Day): number` | MRR at the end of the day: the sum, over the subscriptions that pay on that day, of the price per month times the quantity. |
+| `mrr(asOf?: Day): number` | MRR when the day `asOf` ends: the sum, over the subscriptions that pay on that day, of the price per month times the quantity. |
 | `mrrMovements(month?: Month): MrrMovements` | The change of MRR in the month, in five groups. Each customer's MRR on the last day of the month before is compared with the customer's MRR on the last day of the month. `new`: zero before, and the customer never paid before the month. `reactivation`: zero before, and the customer paid in an earlier month. `churned`: zero after. `expansion` and `contraction`: above zero both times, higher or lower after. `endCents = startCents + newCents + expansionCents + reactivationCents - contractionCents - churnedCents` exactly. The current month ends today. |
 | `mrrByMonth(months = 12, asOf?: Day): MrrMovements[]` | The movements of each of the last months, the oldest first, ending with the month of `asOf`. |
 | `customerChurnRate(month?: Month): number` | The customers who paid at the start of the month and pay nothing at the end, divided by the customers who paid at the start. 0 when no customer paid at the start. |
