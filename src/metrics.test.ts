@@ -5,6 +5,7 @@ import {
   failedPaymentsOf,
   historyOf,
   ltvOf,
+  monthDetailOf,
   mrrByMonthOf,
   mrrMovementsOf,
   mrrOf,
@@ -12,6 +13,7 @@ import {
   overviewOf,
   payingCustomersOf,
   revenueChurnRateOf,
+  trialsDecidedOf,
   trialsOf,
 } from "./metrics";
 import { MetricPayment, MetricRefund, MetricSubscription, Records } from "./models";
@@ -60,6 +62,7 @@ function subscription(
     currentPeriodEnd: null,
     canceledAt: null,
     currency: "usd",
+    productName: "Team",
     customerName: `Customer ${customer}`,
     customerEmail: `${customer.toLowerCase()}@example.test`,
     ...fields,
@@ -602,4 +605,148 @@ test("overview has each headline number and the same number for the month before
   // neither month has a decided trial.
   equal(overview.trialConversionRate, { value: null, previous: null, change: null });
   equal(overview.revenueAtRisk, { value: 10000, previous: null, change: null });
+});
+
+test("a month's detail holds the equation and puts each customer in the table of their movement", () => {
+  // March, read on Jun 20: A goes from quantity 1 to 2, D from 3 to 1, and
+  // B cancels. 65000 + 0 + 10000 + 0 - 20000 - 10000 = 45000.
+  const march = monthDetailOf(history, "2026-03", "2026-06-20")!;
+  const m = march.movements;
+
+  equal(m.endCents, m.startCents + m.newCents + m.expansionCents + m.reactivationCents - m.contractionCents - m.churnedCents);
+  equal([m.startCents, m.newCents, m.expansionCents, m.reactivationCents], [65000, 0, 10000, 0]);
+  equal([m.contractionCents, m.churnedCents, m.endCents], [20000, 10000, 45000]);
+
+  const of = (kind: string) => m.customers.filter((each) => each.kind === kind).map((each) => each.customerId);
+
+  equal(of("new"), []);
+  equal(of("expansion"), ["A"]);
+  equal(of("reactivation"), []);
+  equal(of("contraction"), ["D"]);
+  equal(of("churned"), ["B"]);
+
+  // The largest change is first: D 20000, then A and B at 10000 by id.
+  equal(m.customers.map((each) => each.customerId), ["D", "A", "B"]);
+
+  equal(march.startDay, "2026-02-28");
+  equal(march.endDay, "2026-03-31");
+  equal(march.current, false);
+  equal(march.currency, "usd");
+
+  // 1 of the 5 customers paying on Feb 28 canceled. 30000 of 65000 was
+  // lost, and the 5 pay 45000 at the end.
+  equal(march.customerChurnRate, 1 / 5);
+  equal(march.revenueChurnRate, 30000 / 65000);
+  equal(march.netRevenueRetention, 45000 / 65000);
+
+  // May: B comes back, and nobody else moves.
+  const may = monthDetailOf(history, "2026-05", "2026-06-20")!.movements;
+
+  equal(may.customers.map((each) => [each.customerId, each.kind]), [["B", "reactivation"]]);
+
+  // April: E pays for the first time.
+  const april = monthDetailOf(history, "2026-04", "2026-06-20")!.movements;
+
+  equal(april.customers.map((each) => [each.customerId, each.kind]), [["E", "new"]]);
+});
+
+test("a customer's movement says the plan and quantity before and after", () => {
+  const march = mrrMovementsOf(history, "2026-03");
+  const one = (customer: string) => march.customers.find((each) => each.customerId === customer)!;
+  const team = (quantity: number) => ({ productName: "Team", amountCents: 10000, interval: "month", quantity });
+
+  equal(one("A").before, [team(1)]);
+  equal(one("A").after, [team(2)]);
+  equal(one("D").before, [team(3)]);
+  equal(one("D").after, [team(1)]);
+  equal(one("B").before, [team(1)]);
+  equal(one("B").after, []);
+
+  // C is new in February on the yearly price.
+  const c = mrrMovementsOf(history, "2026-02").customers.find((each) => each.customerId === "C")!;
+
+  equal(c.before, []);
+  equal(c.after, [{ productName: "Team", amountCents: 60000, interval: "year", quantity: 1 }]);
+});
+
+test("a month's detail names the months before and after it", () => {
+  // The first subscription began on Jan 5, and the day read is Jun 20.
+  const january = monthDetailOf(history, "2026-01", "2026-06-20")!;
+
+  equal(january.previousMonth, null);
+  equal(january.nextMonth, "2026-02");
+
+  const march = monthDetailOf(history, "2026-03", "2026-06-20")!;
+
+  equal(march.previousMonth, "2026-02");
+  equal(march.nextMonth, "2026-04");
+
+  // June is not over: it stops on the day read and has no next month.
+  const june = monthDetailOf(history, "2026-06", "2026-06-20")!;
+
+  equal(june.previousMonth, "2026-05");
+  equal(june.nextMonth, null);
+  equal(june.current, true);
+  equal(june.endDay, "2026-06-20");
+  equal(june.movements.endCents, 75000);
+});
+
+test("there is no detail for text that is not a month, a month to come, or one before the first subscription", () => {
+  equal(monthDetailOf(history, "2026-13", "2026-06-20"), null);
+  equal(monthDetailOf(history, "2026-00", "2026-06-20"), null);
+  equal(monthDetailOf(history, "2026-8", "2026-06-20"), null);
+  equal(monthDetailOf(history, "august", "2026-06-20"), null);
+  equal(monthDetailOf(history, "", "2026-06-20"), null);
+  equal(monthDetailOf(history, "2026-03-01", "2026-06-20"), null);
+  equal(monthDetailOf(history, "2026-07", "2026-06-20"), null);
+  equal(monthDetailOf(history, "2025-12", "2026-06-20"), null);
+
+  // With no subscription at all, no month has a page.
+  const empty = historyOf({ subscriptions: [], payments: [], refunds: [] });
+
+  equal(monthDetailOf(empty, "2026-06", "2026-06-20"), null);
+});
+
+test("trials are counted in the month their outcome became known", () => {
+  // April: E's trial converts on Apr 15, and F cancels on Apr 17 without paying.
+  equal(trialsDecidedOf(history, "2026-04", "2026-06-20"), {
+    month: "2026-04",
+    decided: 2,
+    converted: 1,
+    conversionRate: 0.5,
+  });
+
+  // March: I's only payment was refunded in full, and I canceled on Mar 4.
+  equal(trialsDecidedOf(history, "2026-03", "2026-06-20"), {
+    month: "2026-03",
+    decided: 1,
+    converted: 0,
+    conversionRate: 0,
+  });
+
+  // May: G's trial started on May 20 and is still running, so it is in no month.
+  equal(trialsDecidedOf(history, "2026-05", "2026-06-20").decided, 0);
+  equal(trialsDecidedOf(history, "2026-05", "2026-06-20").conversionRate, null);
+
+  // A trial with a trialEnd is decided on that day, and on the day the
+  // subscription ended when that came first.
+  const dated = historyOf({
+    subscriptions: [
+      subscription("t1", "T1", { startedAt: at("2026-03-20"), trialEnd: at("2026-04-03") }),
+      subscription("t2", "T2", {
+        status: "canceled",
+        startedAt: at("2026-03-25"),
+        trialEnd: at("2026-04-08"),
+        endedAt: at("2026-03-30"),
+      }),
+    ],
+    payments: [payment("t1", "2026-04-03")],
+    refunds: [],
+  });
+
+  equal(trialsDecidedOf(dated, "2026-03", "2026-06-20"), { month: "2026-03", decided: 1, converted: 0, conversionRate: 0 });
+  equal(trialsDecidedOf(dated, "2026-04", "2026-06-20"), { month: "2026-04", decided: 1, converted: 1, conversionRate: 1 });
+
+  // Read on Apr 1, t1's trial has not ended yet.
+  equal(trialsDecidedOf(dated, "2026-04", "2026-04-01").decided, 0);
 });

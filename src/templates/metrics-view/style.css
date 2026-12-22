@@ -16,6 +16,11 @@
     align-items: start;
   }
 
+  /* Every chart on the page opens a month on a click. */
+  .saas-metrics .chart {
+    cursor: pointer;
+  }
+
   @media (max-width: 60rem) {
     .saas-metrics-panels {
       grid-template-columns: minmax(0, 1fr);

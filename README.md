@@ -3,8 +3,10 @@
 The numbers of a subscription business, computed from the records of
 `@elements/billing`: monthly recurring revenue (MRR), the movements of MRR in
 each month, churn, net revenue retention, average revenue per customer,
-lifetime value, trials and revenue at risk. The package comes with one page
-that draws these numbers as stat cards, charts and tables.
+lifetime value, trials and revenue at risk. The package comes with two pages.
+The metrics page draws these numbers as stat cards, charts and tables. A
+click on a month of a chart opens the month page, which shows what moved MRR
+in that month, customer by customer.
 
 The package reads billing through the functions billing exports
 (`listSubscriptions`, `listPayments`, `listRefunds`). The package has no
@@ -41,8 +43,12 @@ app.route("/metrics/*", metricsRouter);
 ```jsoc config.jsoc
 saasMetrics: {
   path: "/metrics",
+  customerPath: "/billing/customers",
 },
 ```
+
+An app that renders the pages in its own layout routes each page itself and
+leaves the router out. "Pages and templates" below has the two routes.
 
 ## configure
 
@@ -51,6 +57,7 @@ function configure(opts?: SaasMetricsOptions, hooks?: SaasMetricsHooks): void;
 
 interface SaasMetricsOptions {
   path?: string; // where the app mounts the router, "/metrics" by default
+  customerPath?: string; // where the app shows one billing customer, not set by default
 }
 
 interface SaasMetricsHooks {
@@ -62,13 +69,19 @@ enum SaasMetricsAction {
 }
 ```
 
+`customerPath` is the address of the app's page for one billing customer,
+without the id, such as `"/billing/customers"`. When it is set, a customer's
+name on the month page is a link to `${customerPath}/${customerId}`, where
+`customerId` is the id of the row in `billing.customers`. When it is not set,
+the name is plain text.
+
 `authorize` is given a `SaasMetricsAction` and throws to refuse the current
-session. When the app passes no `authorize`, `metricsPage` throws a
-`ForbiddenError`.
+session. When the app passes no `authorize`, `metricsPage` and `monthPage`
+throw a `ForbiddenError`.
 
 | Action | Allows | Functions that pass it |
 |---|---|---|
-| `SaasMetricsAction.Read` | Open the metrics page and read every number on the page. | `metricsPage` |
+| `SaasMetricsAction.Read` | Open the metrics page and the month page and read every number on them. | `metricsPage`, `monthPage` |
 
 The functions in the next two sections do not call `authorize`. They take
 plain arguments and return numbers, and the app decides who calls them.
@@ -142,6 +155,9 @@ netRevenueRetentionOf(history: History, month: Month, asOf?: Day): number | null
 arpuOf(history: History, asOf: Day): number;
 ltvOf(history: History, asOf: Day): number | null;
 trialsOf(history: History, month: Month, asOf: Day): Trials;
+trialsDecidedOf(history: History, month: Month, asOf: Day): TrialsDecided;
+monthDetailOf(history: History, month: string, asOf: Day): MonthDetail | null;
+firstMonthOf(history: History): Month | null;
 failedPaymentsOf(history: History, asOf: Day): FailedPayments;
 overviewOf(history: History, asOf: Day): Overview;
 dayOf(at: Date | string): Day;
@@ -150,38 +166,104 @@ addMonths(month: Month, count: number): Month;
 lastDayOf(month: Month): Day;
 ```
 
+`trialsDecidedOf` counts the trials whose outcome became known in the month:
+a trial is decided on the day of its `trialEnd`, or on the day the
+subscription ended when that came first. `trialsOf` counts by the month a
+trial started in, so the two give different numbers for one month.
+
+`monthDetailOf` is the data of the month page: the month's `MrrMovements`,
+its `TrialsDecided`, its three rates, `previousMonth` and `nextMonth`. It is
+null for text that is not a month such as `"2026-08"`, for a month after the
+month of `asOf`, and for a month before the first subscription.
+`firstMonthOf` is the month of the first subscription.
+
+Each `CustomerMovement` has `before` and `after`: what the customer paid for
+on the last day of the month before and at the end of the month. Each is a
+list of `PlanHeld` (`{ productName, amountCents, interval, quantity }`), one
+for each subscription that was paying, and is empty when the customer paid
+nothing. `productName` comes from the `productName` of the subscription row.
+
 The types `Records`, `MetricSubscription`, `MetricPayment`, `MetricRefund`,
-`MrrMovements`, `CustomerMovement`, `Trials`, `ActiveTrial`, `FailedPayments`,
-`PastDue`, `Stat`, `Overview`, `MrrCardData` and `MetricsViewData` are
+`MrrMovements`, `CustomerMovement`, `PlanHeld`, `Trials`, `TrialsDecided`,
+`ActiveTrial`, `FailedPayments`, `PastDue`, `Stat`, `Overview`,
+`MrrCardData`, `MetricsViewData`, `MonthDetail` and `MonthViewData` are
 exported from `@elements/saas-metrics` and from
 `@elements/saas-metrics/models`.
 
 ## Pages and templates
 
-The page is one View template and one page function. `metricsPage(req)` calls
-`authorize(SaasMetricsAction.Read)`, reads billing once and returns the View's
-`data` attribute. An app with its own layout calls `metricsPage` in its own
-route and renders `<MetricsView>` in its own page:
+Each page is one View template and one page function. The page function
+calls `authorize(SaasMetricsAction.Read)`, reads billing once and returns the
+View's `data` attribute.
 
-```ts
-import { metricsPage } from "@elements/saas-metrics";
+| Route | View import | Page function | Data type |
+|---|---|---|---|
+| `<path>/` | `@elements/saas-metrics/templates/metrics-view` (`MetricsView`) | `metricsPage(req)` | `MetricsViewData` |
+| `<path>/months/:month` | `@elements/saas-metrics/templates/month-view` (`MonthView`) | `monthPage(req)` | `MonthViewData` |
+
+**The metrics page.** A click on a month of one of its three charts opens
+that month's page, and so does the link beside the heading of the movements
+table. A request with `?month=2026-08` is redirected to
+`<path>/months/2026-08`.
+
+**The month page.** `:month` is written `"2026-08"`. From top to bottom the
+page has a link back to the metrics page, the month in words with links to
+the month before and the month after, the movement of MRR as an equation
+(start of month, plus new, expansion and reactivation, minus contraction and
+churned, equals end of month) with the count of customers under each amount,
+one table of customers for each movement that has customers, and a table of
+the month's trial conversion, customer churn, revenue churn and net revenue
+retention, each with a sentence that works the rate out with the month's
+numbers. The amounts of the equation are written with cents when one of them
+is not a whole unit of the currency. The current month has no link to a next
+month and ends today. `monthPage` throws `NotFoundError` (status 404) for
+text that is not a month, a month that has not begun, and a month before the
+first subscription.
+
+An app with its own layout leaves the router out, routes the two pages in its
+`index.ts`, calls the page function in its own route and renders the View in
+its own page:
+
+```ts index.ts
+import metrics from "#app/pages/metrics";
+import metricsMonth from "#app/pages/metrics/month";
+
+app.route("/metrics", metrics);
+app.route("/metrics/months/:month", metricsMonth);
+```
+
+```ts app/pages/metrics/month/index.ts
+import { Request, Response } from "@elements/app";
+import { monthPage } from "@elements/saas-metrics";
+import html from "./template";
 
 export default function route(req: Request, res: Response) {
-  return new html({ data: metricsPage(req) });
+  return new html({ data: monthPage(req) });
 }
 ```
 
-```ehtml
-import { MetricsView } from "@elements/saas-metrics/templates/metrics-view";
+```ehtml app/pages/metrics/month/template.ehtml
+import type { MonthViewData } from "@elements/saas-metrics/models";
+import { MonthView } from "@elements/saas-metrics/templates/month-view";
+import { SiteLayout } from "#app/shared/templates/site-layout";
 
-<SiteLayout>
-  <MetricsView {data} />
-</SiteLayout>
+<html lang="en" (
+  data: MonthViewData,
+)>
+  <head>
+    <title>Metrics for one month</title>
+  </head>
+  <body>
+    <SiteLayout>
+      <MonthView {data} />
+    </SiteLayout>
+  </body>
+</html>
 ```
 
-| Route | View import | Page function |
-|---|---|---|
-| `<path>/` | `@elements/saas-metrics/templates/metrics-view` (`MetricsView`) | `metricsPage(req)` |
+The metrics page is composed the same way, with `metricsPage(req)` and
+`<MetricsView {data} />`. The page's stylesheet imports `@elements/ui`, as
+the app's other pages do.
 
 `<MetricsView>` is built from smaller templates. An app places one on its own
 page and passes the result of the function named in the table:
@@ -189,10 +271,14 @@ page and passes the result of the function named in the table:
 | Template | Import | Attributes |
 |---|---|---|
 | `<MrrCard>` | `@elements/saas-metrics/templates/mrr-card` | `data`: `mrrCard()` |
-| `<MrrChart>` | `@elements/saas-metrics/templates/mrr-chart` | `months`: `mrrByMonth()`, `currency?` |
-| `<MovementsChart>` | `@elements/saas-metrics/templates/movements-chart` | `months`: `mrrByMonth()`, `currency?` |
-| `<CustomersChart>` | `@elements/saas-metrics/templates/customers-chart` | `months`: `mrrByMonth()` |
+| `<MrrChart>` | `@elements/saas-metrics/templates/mrr-chart` | `months`: `mrrByMonth()`, `currency?`, `onMonth?` |
+| `<MovementsChart>` | `@elements/saas-metrics/templates/movements-chart` | `months`: `mrrByMonth()`, `currency?`, `onMonth?` |
+| `<CustomersChart>` | `@elements/saas-metrics/templates/customers-chart` | `months`: `mrrByMonth()`, `onMonth?` |
 | `<StatCard>` | `@elements/saas-metrics/templates/stat-card` | `label`, `value`, `note?`, `look?` (`"up"`, `"down"` or `"flat"`) |
+
+`onMonth: (month: string) => unknown` is called with the month, `"2026-08"`,
+when a person clicks it in the chart. `<MetricsView>` passes a function that
+opens the month page.
 
 ## The fields billing stores, and rows without them
 
@@ -225,4 +311,4 @@ Billing does not store these, so the package cannot compute them:
 `src/metrics.test.ts` checks each function over arrays written in the file,
 against numbers worked out in its comments. `src/test.ts` writes rows through
 billing's functions and checks the functions that read billing, the
-`authorize` hook and the page.
+`authorize` hook and the two pages.

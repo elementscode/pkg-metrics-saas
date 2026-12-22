@@ -1,4 +1,5 @@
 import "./style.css";
+import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
 import { Card, CardContent } from "@elements/ui/card";
 import { Empty } from "@elements/ui/empty";
@@ -9,6 +10,7 @@ import {
   dayName,
   kindName,
   money,
+  monthLong,
   monthName,
   percent,
   pointChange,
@@ -68,6 +70,16 @@ function trialNote(trials: Trials, change: string): string {
 
 function signedMoney(cents: number, currency: string): string {
   return cents > 0 ? `+${money(cents, currency)}` : money(cents, currency);
+}
+
+/* A click on a month of a chart opens that month's page. A month before
+   the first subscription has no page, so a click on it does nothing. */
+function openMonth(data: MetricsViewData, month: string): void {
+  if (data.firstMonth === null || month < data.firstMonth) {
+    return;
+  }
+
+  redirect(`${data.path}/months/${month}`);
 }
 
 /**
@@ -142,28 +154,31 @@ function signedMoney(cents: number, currency: string): string {
       />
     </div>
 
-    <Card title="MRR by month">
+    <Card title="MRR by month" description="Click a month to see what moved it.">
       <CardContent>
-        <MrrChart months={data.months} currency={data.overview.currency} />
+        <MrrChart months={data.months} onMonth={(month: string) => openMonth(data, month)} currency={data.overview.currency} />
       </CardContent>
     </Card>
 
     <div class="saas-metrics-panels">
       <Card title="MRR movements" description="New, expansion and reactivation add. Contraction and churn take away.">
         <CardContent>
-          <MovementsChart months={data.months} currency={data.overview.currency} />
+          <MovementsChart months={data.months} onMonth={(month: string) => openMonth(data, month)} currency={data.overview.currency} />
         </CardContent>
       </Card>
 
       <Card title="Paying customers" description="At the end of each month.">
         <CardContent>
-          <CustomersChart months={data.months} />
+          <CustomersChart months={data.months} onMonth={(month: string) => openMonth(data, month)} />
         </CardContent>
       </Card>
     </div>
 
     <section class="stack is-md">
-      <h2>Movements in {monthName(data.movements.month)}</h2>
+      <div class="cluster is-lg justify-between items-end">
+        <h2>Movements in {monthName(data.movements.month)}</h2>
+        <a class="link-action" href={`${data.path}/months/${data.movements.month}`}>All of {monthLong(data.movements.month)} →</a>
+      </div>
 
       <Empty e:if={data.movements.customers.length === 0} variant="outline" class="flex-none"
              title="No movements this month." description="A customer appears here when their MRR changes." />

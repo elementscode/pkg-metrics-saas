@@ -6,13 +6,16 @@ import {
   MetricPayment,
   MetricSubscription,
   Month,
+  MonthDetail,
   MovementKind,
   MrrMovements,
   Overview,
   PastDue,
+  PlanHeld,
   Records,
   Stat,
   Trials,
+  TrialsDecided,
 } from "./models";
 
 /**
@@ -53,6 +56,7 @@ import {
 interface Step {
   day: Day;
   cents: number;
+  quantity: number;
 }
 
 /* A subscription as the metrics see it over time. */
@@ -60,6 +64,11 @@ interface Timeline {
   id: string;
   customerId: string;
   status: string;
+
+  /* The product and the price, as the month page writes a plan. */
+  productName: string;
+  amountCents: number;
+  interval: "month" | "year" | null;
 
   /* The price per month at the quantity billing stores, or at quantity
      one when the row has none. */
@@ -88,7 +97,13 @@ interface Person {
 /** The records, arranged once so each metric is a short pass over them. */
 export interface History {
   timelines: Timeline[];
+
+  /* The subscriptions of each customer. */
+  byCustomer: Map<string, Timeline[]>;
   people: Map<string, Person>;
+
+  /* The first day any subscription began or paid, or null with none. */
+  firstOn: Day | null;
 
   /* The first day each customer paid for any subscription. */
   firstPaidOn: Map<string, Day>;
@@ -207,7 +222,9 @@ export function historyOf(records: Records): History {
 
   const history: History = {
     timelines: [],
+    byCustomer: new Map(),
     people: new Map(),
+    firstOn: null,
     firstPaidOn: new Map(),
     hasStartDates: false,
     currency: "usd",
@@ -248,7 +265,7 @@ export function historyOf(records: Records): History {
         const last = steps[steps.length - 1];
 
         if (!last || last.cents !== cents) {
-          steps.push({ day: dayOf(payment.occurredAt), cents });
+          steps.push({ day: dayOf(payment.occurredAt), cents, quantity });
         }
       }
     }
@@ -269,19 +286,40 @@ export function historyOf(records: Records): History {
 
     const firstPaidOn = steps.length > 0 ? steps[0].day : null;
 
-    history.timelines.push({
+    const startedOn = subscription.startedAt ? dayOf(subscription.startedAt) : null;
+
+    const timeline: Timeline = {
       id: subscription.id,
       customerId: subscription.customerId,
       status: subscription.status,
+      productName: subscription.productName ?? "",
+      amountCents: subscription.amountCents,
+      interval: subscription.interval,
       priceCents: monthly(subscription.amountCents * (stored ?? 1), subscription.interval),
       steps,
       end,
-      startedOn: subscription.startedAt ? dayOf(subscription.startedAt) : null,
+      startedOn,
       trialEndsOn: trialEndOf(subscription),
       firstPaidOn,
       paidOn: payments.map((payment) => dayOf(payment.occurredAt)),
       periodEndsOn: subscription.currentPeriodEnd ? dayOf(subscription.currentPeriodEnd) : null,
-    });
+    };
+
+    history.timelines.push(timeline);
+
+    const others = history.byCustomer.get(subscription.customerId);
+
+    if (others) {
+      others.push(timeline);
+    } else {
+      history.byCustomer.set(subscription.customerId, [timeline]);
+    }
+
+    for (const day of [startedOn, firstPaidOn]) {
+      if (day && (history.firstOn === null || day < history.firstOn)) {
+        history.firstOn = day;
+      }
+    }
 
     if (subscription.startedAt) {
       history.hasStartDates = true;
@@ -325,6 +363,39 @@ function centsOn(timeline: Timeline, day: Day): number {
   }
 
   return cents;
+}
+
+/* What a customer pays for at the end of a day: one entry for each of
+   their subscriptions that is paying then. */
+function heldOn(history: History, customerId: string, day: Day): PlanHeld[] {
+  const held: PlanHeld[] = [];
+
+  for (const timeline of history.byCustomer.get(customerId) ?? []) {
+    if (!timeline.interval || (timeline.end !== null && timeline.end <= day)) {
+      continue;
+    }
+
+    let quantity = 0;
+
+    for (const step of timeline.steps) {
+      if (step.day > day) {
+        break;
+      }
+
+      quantity = step.quantity;
+    }
+
+    if (quantity > 0 && centsOn(timeline, day) > 0) {
+      held.push({
+        productName: timeline.productName,
+        amountCents: timeline.amountCents,
+        interval: timeline.interval,
+        quantity,
+      });
+    }
+  }
+
+  return held;
 }
 
 /* Each paying customer's MRR at the end of a day. Customers at zero are left out. */
@@ -456,6 +527,8 @@ export function mrrMovementsOf(history: History, month: Month, asOf?: Day): MrrM
       kind,
       startCents,
       endCents,
+      before: heldOn(history, customerId, startDay),
+      after: heldOn(history, customerId, endDay),
       changeCents: endCents - startCents,
     });
   }
@@ -696,6 +769,105 @@ export function trialsOf(history: History, month: Month, asOf: Day): Trials {
     converted,
     conversionRate: decided === 0 ? null : converted / decided,
     active,
+  };
+}
+
+/* The day a trial's outcome became known, or null when the subscription
+   had no trial or its trial is not decided by a day: the day its trial
+   ends, or the day the subscription ended when that came first. A row
+   that was given no trialEnd is decided on the day of its first payment,
+   or on the day it ended without one. */
+function decidedOn(timeline: Timeline, asOf: Day): Day | null {
+  if (!hadTrial(timeline)) {
+    return null;
+  }
+
+  let day: Day | null;
+
+  if (timeline.trialEndsOn) {
+    day = timeline.trialEndsOn;
+
+    if (timeline.end !== null && timeline.end < day) {
+      day = timeline.end;
+    }
+  } else {
+    day = timeline.firstPaidOn ?? timeline.end;
+  }
+
+  return day !== null && day <= asOf ? day : null;
+}
+
+/**
+ * The trials whose outcome became known in a month, up to asOf. A trial is
+ * decided on the day of its trialEnd, or on the day the subscription ended
+ * when that came first. It converted when convertedBy says so on asOf: a
+ * counted payment from the day of trialEnd on, or the status active. The
+ * rate is converted divided by decided, and null when none was decided.
+ *
+ * This counts by the month a trial ended in. trialsOf counts by the month a
+ * trial started in, so the two give different numbers for one month.
+ */
+export function trialsDecidedOf(history: History, month: Month, asOf: Day): TrialsDecided {
+  let decided = 0;
+  let converted = 0;
+
+  for (const timeline of history.timelines) {
+    const day = decidedOn(timeline, asOf);
+
+    if (day === null || monthOf(day) !== month) {
+      continue;
+    }
+
+    decided += 1;
+
+    if (convertedBy(timeline, asOf)) {
+      converted += 1;
+    }
+  }
+
+  return { month, decided, converted, conversionRate: decided === 0 ? null : converted / decided };
+}
+
+/** The month of the first subscription, or null with no subscription. */
+export function firstMonthOf(history: History): Month | null {
+  return history.firstOn === null ? null : monthOf(history.firstOn);
+}
+
+/* A month as "2026-08": four digits, a dash and 01 to 12. */
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/**
+ * One month in detail, for the month page: its movements customer by
+ * customer, the trials decided in it and its rates, with the months before
+ * and after it. The month of asOf stops at asOf.
+ *
+ * It is null for a month that has no page: text that is not a month, a
+ * month after the month of asOf, and a month before the first subscription.
+ */
+export function monthDetailOf(history: History, month: string, asOf: Day): MonthDetail | null {
+  const first = firstMonthOf(history);
+  const last = monthOf(asOf);
+
+  if (!MONTH.test(month) || first === null || month < first || month > last) {
+    return null;
+  }
+
+  const movements = mrrMovementsOf(history, month, asOf);
+  const monthEnd = lastDayOf(month);
+
+  return {
+    month,
+    currency: history.currency,
+    previousMonth: month > first ? addMonths(month, -1) : null,
+    nextMonth: month < last ? addMonths(month, 1) : null,
+    startDay: lastDayOf(addMonths(month, -1)),
+    endDay: asOf < monthEnd ? asOf : monthEnd,
+    current: asOf < monthEnd,
+    movements,
+    trials: trialsDecidedOf(history, month, asOf),
+    customerChurnRate: customerChurnRateOf(history, month, asOf),
+    revenueChurnRate: revenueChurnRateOf(history, month, asOf),
+    netRevenueRetention: netRevenueRetentionOf(history, month, asOf),
   };
 }
 

@@ -7,6 +7,13 @@ import { SaasMetricsAction } from "./models";
 export interface SaasMetricsOptions {
   /** The path the app mounts `router` at. */
   path?: string;
+
+  /**
+   * Where the app shows one billing customer, such as "/billing/customers".
+   * When set, a customer's name on the month page links to
+   * `${customerPath}/${customerId}`. Left out, the name is plain text.
+   */
+  customerPath?: string;
 }
 
 /** Functions the app passes to the metrics. */
@@ -21,6 +28,7 @@ export interface SaasMetricsHooks {
 
 const DEFAULTS: Required<SaasMetricsOptions> = {
   path: "/metrics",
+  customerPath: "",
 };
 
 let options: Required<SaasMetricsOptions> = DEFAULTS;

@@ -2,8 +2,9 @@ import { Request, test, equal } from "@elements/app";
 import { recordPayment, upsertCustomer, upsertPrice, upsertProduct, upsertSubscription } from "@elements/billing";
 import { configure } from "./configure";
 import { SaasMetricsAction } from "./models";
-import { metricsPage } from "./pages";
+import { metricsPage, monthPage } from "./pages";
 import MetricsPage from "./pages/metrics/template";
+import MonthPage from "./pages/month/template";
 import { arpu, mrr, mrrCard, mrrMovements, overview, trials } from "./services";
 
 /**
@@ -193,5 +194,148 @@ test("saas-metrics", () => {
     equal(page.includes("Revenue at risk"), true);
     equal(page.includes("Past due"), true);
     equal(page.includes("MRR by month"), true);
+  });
+
+  test("monthPage asks for SaasMetricsAction.Read before it reads the month", () => {
+    const asked: SaasMetricsAction[] = [];
+
+    configure({}, {
+      authorize: (action) => {
+        asked.push(action);
+
+        throw new Error("refused");
+      },
+    });
+
+    let message = "";
+
+    try {
+      monthPage({ params: { month: "not a month" } } as unknown as Request);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    equal(message, "refused");
+    equal(asked, [SaasMetricsAction.Read]);
+  });
+
+  test("monthPage is not found for a month that has no page", async () => {
+    await paying("first", "2025-11-03");
+
+    configure({}, { authorize: () => {} });
+
+    const nextYear = `${new Date().getUTCFullYear() + 1}-01`;
+
+    // Not a month, a month to come, and a month before the first payment
+    // of 2025-11-03.
+    for (const month of ["2026-13", "august", nextYear, "2025-10"]) {
+      let name = "";
+
+      try {
+        monthPage({ params: { month } } as unknown as Request);
+      } catch (error) {
+        name = (error as Error).name;
+      }
+
+      equal(name, "NotFoundError");
+    }
+
+    // The month of the first payment has a page, and nothing comes before it.
+    const first = monthPage({ params: { month: "2025-11" } } as unknown as Request);
+
+    equal(first.previousMonth, null);
+    equal(first.nextMonth, "2025-12");
+    equal(first.movements.newCents, 25000);
+  });
+
+  test("the month page says the month's name and links back to the metrics", async () => {
+    // "first" pays from 2025. In March 2026 "second" pays $250 for the
+    // first time on Mar 10, and "third" pays for two on Mar 15.
+    await paying("first", "2025-11-03");
+    await paying("second", "2026-03-10");
+
+    const product = upsertProduct({ name: "Team plan", kind: "recurring", vendor: "testpay", vendorId: "prod_team" });
+
+    const price = upsertPrice({
+      productId: product.id,
+      amountCents: 25000,
+      interval: "month",
+      vendor: "testpay",
+      vendorId: "price_team",
+    });
+
+    const customer = upsertCustomer({ name: "third", email: "third@example.test" });
+
+    const subscription = await upsertSubscription({
+      customerId: customer.id,
+      priceId: price.id,
+      status: "active",
+      startedAt: new Date("2026-03-15T12:00:00Z"),
+      quantity: 2,
+    });
+
+    await recordPayment({
+      vendor: "testpay",
+      vendorId: "pay_third",
+      customerId: customer.id,
+      subscriptionId: subscription.id,
+      occurredAt: new Date("2026-03-15T12:00:00Z"),
+      grossCents: 50000,
+    });
+
+    configure({ path: "/numbers", customerPath: "/people" }, { authorize: () => {} });
+
+    const data = monthPage({ params: { month: "2026-03" } } as unknown as Request);
+    const m = data.movements;
+
+    equal(data.month, "2026-03");
+    equal(data.path, "/numbers");
+    equal(data.customerPath, "/people");
+    equal(data.previousMonth, "2026-02");
+    equal(data.nextMonth, "2026-04");
+    equal(m.endCents, m.startCents + m.newCents + m.expansionCents + m.reactivationCents - m.contractionCents - m.churnedCents);
+    equal([m.startCents, m.newCents, m.endCents], [25000, 75000, 100000]);
+    equal(m.customers.map((each) => each.customerName), ["third", "second"]);
+
+    const third = m.customers.find((each) => each.customerName === "third")!;
+
+    equal(third.kind, "new");
+    equal(third.after, [{ productName: "Team plan", amountCents: 25000, interval: "month", quantity: 2 }]);
+
+    const page = new MonthPage({ data }).toHtml();
+
+    equal(page.includes("<h1>March 2026</h1>"), true);
+    equal(page.includes("What moved recurring revenue this month."), true);
+    equal(page.includes("href='/numbers'"), true);
+    equal(page.includes("\u2190 Metrics"), true);
+    equal(page.includes("href='/numbers/months/2026-02'"), true);
+    equal(page.includes("href='/numbers/months/2026-04'"), true);
+    equal(page.includes("New customers"), true);
+    equal(page.includes(`href='/people/${third.customerId}'`), true);
+    equal(page.includes("Team plan, $250 a month \u00d7 2"), true);
+
+    // With no customerPath the name is plain text.
+    configure({ path: "/numbers" }, { authorize: () => {} });
+
+    const plain = new MonthPage({ data: monthPage({ params: { month: "2026-03" } } as unknown as Request) }).toHtml();
+
+    equal(plain.includes("/people/"), false);
+    equal(plain.includes("third"), true);
+  });
+
+  test("metricsPage sends a request with ?month= on to that month's page", () => {
+    configure({ path: "/numbers" }, { authorize: () => {} });
+
+    // A test has no browser to send anywhere, so redirect throws and its
+    // message holds the address the page asked for.
+    let message = "";
+
+    try {
+      metricsPage({ query: { month: "2026-08" } } as unknown as Request);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    equal(message.includes("/numbers/months/2026-08"), true);
   });
 });

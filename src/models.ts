@@ -42,6 +42,9 @@ export interface MetricSubscription {
   currency?: string;
   customerName?: string;
   customerEmail?: string;
+
+  /** The name of the price's product, which the month page writes as the plan. */
+  productName?: string;
   startedAt?: Date | null;
   trialEnd?: Date | null;
   quantity?: number | null;
@@ -74,6 +77,19 @@ export interface Records {
 /** How a customer's MRR changed in a month. */
 export type MovementKind = "new" | "expansion" | "contraction" | "churned" | "reactivation";
 
+/**
+ * One subscription a customer pays for on a day: the product, its price and
+ * how many of the price.
+ */
+export interface PlanHeld {
+  productName: string;
+
+  /** The price for one, per interval. */
+  amountCents: number;
+  interval: "month" | "year";
+  quantity: number;
+}
+
 /** One customer whose MRR changed in a month, with the MRR before and after. */
 export interface CustomerMovement {
   customerId: string;
@@ -82,6 +98,13 @@ export interface CustomerMovement {
   kind: MovementKind;
   startCents: number;
   endCents: number;
+
+  /**
+   * What the customer paid for at the start of the month and at its end.
+   * Each is empty when the customer paid nothing then.
+   */
+  before: PlanHeld[];
+  after: PlanHeld[];
 
   /** endCents less startCents: above zero for new, expansion and reactivation. */
   changeCents: number;
@@ -174,6 +197,55 @@ export interface Trials {
   active: ActiveTrial[];
 }
 
+/**
+ * The trials whose outcome became known in a month. A trial is decided on
+ * the day its trial ends, or on the day the subscription ended when that
+ * came first.
+ */
+export interface TrialsDecided {
+  month: Month;
+
+  /** Trials decided in the month, up to the "as of" day. */
+  decided: number;
+
+  /** Of those, the trials that converted to a paid subscription. */
+  converted: number;
+
+  /** converted divided by decided. Null when no trial was decided in the month. */
+  conversionRate: number | null;
+}
+
+/**
+ * One month in detail: what moved MRR, customer by customer, the trials
+ * decided in the month and the month's rates.
+ */
+export interface MonthDetail {
+  month: Month;
+  currency: string;
+
+  /** The month before, or null when this is the month of the first subscription. */
+  previousMonth: Month | null;
+
+  /** The month after, or null when this is the month of the "as of" day. */
+  nextMonth: Month | null;
+
+  /** The last day of the month before: the day the month starts from. */
+  startDay: Day;
+
+  /** The last day of the month, or the "as of" day when that comes first. */
+  endDay: Day;
+
+  /** True when the month is not over on the "as of" day. */
+  current: boolean;
+  movements: MrrMovements;
+  trials: TrialsDecided;
+
+  /** The month's rates, as customerChurnRateOf and the two beside it define them. */
+  customerChurnRate: number;
+  revenueChurnRate: number;
+  netRevenueRetention: number | null;
+}
+
 /** A subscription whose last payment failed, with the MRR it carries. */
 export interface PastDue {
   subscriptionId: string;
@@ -233,6 +305,12 @@ export interface MrrCardData {
 export interface MetricsViewData {
   /** Where the app mounted the router. */
   path: string;
+
+  /**
+   * The month of the first subscription, or null with no subscription. A
+   * month from this one on has a month page.
+   */
+  firstMonth: Month | null;
   overview: Overview;
 
   /** The last twelve months, the oldest first. */
@@ -242,4 +320,16 @@ export interface MetricsViewData {
   movements: MrrMovements;
   trials: Trials;
   failed: FailedPayments;
+}
+
+/** The attributes of MonthView, as monthPage(req) returns them. */
+export interface MonthViewData extends MonthDetail {
+  /** Where the app mounted the router. */
+  path: string;
+
+  /**
+   * The customerPath option. A customer's name links to
+   * `${customerPath}/${customerId}`, and is plain text when this is "".
+   */
+  customerPath: string;
 }

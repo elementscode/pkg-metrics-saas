@@ -1,0 +1,18 @@
+import "./style.css";
+import { monthLong } from "../../format";
+import { MonthViewData } from "../../models";
+import { MonthView } from "../../templates/month-view";
+
+<html lang="en" (
+  data: MonthViewData,
+)>
+  <head>
+    <title>{monthLong(data.month)}</title>
+    <meta name="description" content="What moved recurring revenue in one month, customer by customer.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <MonthView {data} />
+    </main>
+  </body>
+</html>

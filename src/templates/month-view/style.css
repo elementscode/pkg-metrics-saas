@@ -1,0 +1,38 @@
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* The link back sits above the title and is as wide as its words. */
+  .saas-metrics-month-back {
+    align-self: flex-start;
+  }
+
+  /* The seven cards of the equation in one row, read left to right. */
+  .saas-metrics-equation {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  /* Seven cards are narrower than the cards of the metrics page, and an
+     amount here can have cents, so the amount is sized smaller to fit. */
+  .saas-metrics-equation .saas-metrics-stat-value {
+    font-size: clamp(var(--text-sm), 10.5cqi, var(--text-2xl));
+  }
+
+  /* On a narrower screen the row wraps, and each card keeps its sign. */
+  @media (max-width: 84rem) {
+    .saas-metrics-equation {
+      grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+      gap: var(--space-4);
+    }
+  }
+
+  /* How many customers a table has, beside its heading. */
+  .saas-metrics-month-count {
+    margin-inline-start: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+}

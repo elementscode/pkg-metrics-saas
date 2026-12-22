@@ -7,9 +7,11 @@ export {
   customerChurnRateOf,
   dayOf,
   failedPaymentsOf,
+  firstMonthOf,
   historyOf,
   lastDayOf,
   ltvOf,
+  monthDetailOf,
   monthOf,
   mrrByMonthOf,
   mrrMovementsOf,
@@ -18,9 +20,10 @@ export {
   overviewOf,
   payingCustomersOf,
   revenueChurnRateOf,
+  trialsDecidedOf,
   trialsOf,
 } from "./metrics";
-export { metricsPage } from "./pages";
+export { metricsPage, monthPage } from "./pages";
 export {
   arpu,
   customerChurnRate,
