@@ -35,9 +35,13 @@ function whole(currency: string): Intl.NumberFormat {
 
 /**
  * MRR at the end of each month. `months` is what mrrByMonth() returns.
+ *
+ * A click on a month calls `onMonth` with it, "2026-11", so a page can open
+ * that month's detail.
  */
 <MrrChart (
   months: MrrMovements[],
+  onMonth: (month: string) => unknown = () => {},
   currency: string = "usd",
 )>
   <AreaChart
@@ -45,6 +49,7 @@ function whole(currency: string): Intl.NumberFormat {
     data={points(months)}
     config={CONFIG}
     x="month"
+    onItemClick={(index: number) => onMonth(months[index].month)}
     fill="gradient"
     label="MRR at the end of each month"
     valueAxis={{ tickFormatter: (value: number) => compact(currency).format(value) }}

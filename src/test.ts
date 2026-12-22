@@ -143,6 +143,35 @@ test("saas-metrics", () => {
     equal(march.conversionRate, 1);
   });
 
+  test("the trial conversion card says in words that a month's only trial is still running", async () => {
+    const product = upsertProduct({ name: "Team plan", kind: "recurring" });
+    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: "month" });
+    const customer = upsertCustomer({ name: "fourth", email: "fourth@example.test" });
+    const now = new Date();
+
+    await upsertSubscription({
+      customerId: customer.id,
+      priceId: price.id,
+      status: "trialing",
+      startedAt: now,
+      trialEnd: new Date(now.getTime() + 14 * 86400000),
+    });
+
+    configure({}, { authorize: () => {} });
+
+    const data = metricsPage({} as Request);
+
+    equal(data.trials.started, 1);
+    equal(data.trials.decided, 0);
+    equal(data.trials.conversionRate, null);
+    equal(data.overview.trialConversionRate.value, null);
+
+    const page = new MetricsPage({ data }).toHtml();
+
+    equal(page.includes("No rate yet"), true);
+    equal(page.includes("The 1 trial started this month is still running"), true);
+  });
+
   test("the metrics page renders the numbers of metricsPage", async () => {
     await paying("first", "2025-11-03");
     await paying("second", "2025-12-10", "past_due");

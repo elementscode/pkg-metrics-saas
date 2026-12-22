@@ -598,29 +598,54 @@ function convertedBy(timeline: Timeline, asOf: Day): boolean {
   return timeline.status === "active";
 }
 
+/* True when a trial is decided by a day: it converted, the day its trial
+   ends has come, or the subscription ended before that. A trial that is
+   not decided is still running, and nobody knows yet how it turns out. */
+function decidedBy(timeline: Timeline, asOf: Day): boolean {
+  if (convertedBy(timeline, asOf)) {
+    return true;
+  }
+
+  if (timeline.trialEndsOn && timeline.trialEndsOn <= asOf) {
+    return true;
+  }
+
+  return timeline.end !== null && timeline.end <= asOf;
+}
+
 /**
  * The trials of a month, from the startedAt and trialEnd billing stores.
  *
  * - A subscription had a trial when its trialEnd is set.
  * - started: the trials whose startedAt is in the month, up to asOf.
- * - converted: of those, the trials that ended by asOf and either have a
- *   counted payment from the day of trialEnd to asOf, or have the status
- *   active. The status is the one the subscription has now.
- * - conversionRate: converted divided by started, null when started is 0.
+ * - decided: of those, the trials whose outcome is known on asOf. A trial
+ *   is decided when the day of its trialEnd is on or before asOf, when it
+ *   has converted, or when the subscription ended on or before asOf. A
+ *   trial that is still running is not decided.
+ * - converted: of the decided trials, the ones that ended by asOf and
+ *   either have a counted payment from the day of trialEnd to asOf, or have
+ *   the status active. The status is the one the subscription has now.
+ * - conversionRate: converted divided by decided. A running trial is in
+ *   neither number, so it does not count as a trial that failed to
+ *   convert. The rate is null when no trial of the month is decided yet,
+ *   which includes a month in which none started.
  * - active: the subscriptions whose status is trialing now, each with the
  *   day its trialEnd falls on, or its currentPeriodEnd with no trialEnd,
  *   the soonest first.
  *
  * A subscription whose row was given no trialEnd field at all had a trial
  * when its startedAt day is before the day of its first counted payment or
- * it has never paid, and converted when that payment is on or before asOf.
+ * it has never paid, converted when that payment is on or before asOf, and
+ * is decided when it converted or ended.
  *
- * A subscription with no startedAt is in no month. started, converted and
- * conversionRate are null when no subscription has a startedAt.
+ * A subscription with no startedAt is in no month. started, decided,
+ * converted and conversionRate are null when no subscription has a
+ * startedAt.
  */
 export function trialsOf(history: History, month: Month, asOf: Day): Trials {
   const active: ActiveTrial[] = [];
   let started = 0;
+  let decided = 0;
   let converted = 0;
 
   for (const timeline of history.timelines) {
@@ -647,6 +672,10 @@ export function trialsOf(history: History, month: Month, asOf: Day): Trials {
 
     started += 1;
 
+    if (decidedBy(timeline, asOf)) {
+      decided += 1;
+    }
+
     if (convertedBy(timeline, asOf)) {
       converted += 1;
     }
@@ -657,14 +686,15 @@ export function trialsOf(history: History, month: Month, asOf: Day): Trials {
   );
 
   if (!history.hasStartDates) {
-    return { month, started: null, converted: null, conversionRate: null, active };
+    return { month, started: null, decided: null, converted: null, conversionRate: null, active };
   }
 
   return {
     month,
     started,
+    decided,
     converted,
-    conversionRate: started === 0 ? null : converted / started,
+    conversionRate: decided === 0 ? null : converted / decided,
     active,
   };
 }
@@ -719,8 +749,11 @@ function stat(value: number | null, previous: number | null): Stat {
  *
  * MRR, ARR (MRR times 12), paying customers, ARPU and LTV are taken on
  * asOf and compared with the last day of the month before. Net revenue
- * retention, customer churn, revenue churn and trial conversion are the
- * month of asOf so far, compared with the whole month before. Revenue at
+ * retention, customer churn and revenue churn are the month of asOf so
+ * far, compared with the whole month before. Trial conversion is the
+ * trials started in the month of asOf that are decided on asOf, compared
+ * with the trials started in the month before that are decided on asOf.
+ * It is null for a month whose trials are all still running. Revenue at
  * risk has no earlier number, because billing keeps no past statuses.
  */
 export function overviewOf(history: History, asOf: Day): Overview {

@@ -129,8 +129,9 @@ export function ltv(asOf: Day = today()): number | null {
 }
 
 /**
- * The trials of a month: started, converted, the conversion rate, and the
- * trials running now with the day each ends.
+ * The trials of a month: started, decided, converted, the conversion rate
+ * of the decided trials, and the trials running now with the day each
+ * ends. A running trial is not in the rate.
  *
  * @server
  */

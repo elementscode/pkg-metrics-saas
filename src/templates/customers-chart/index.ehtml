@@ -19,15 +19,20 @@ function bars(months: MrrMovements[]): Bar[] {
 /**
  * The paying customers at the end of each month. `months` is what
  * mrrByMonth() returns.
+ *
+ * A click on a month calls `onMonth` with it, "2026-11", so a page can open
+ * that month's detail.
  */
 <CustomersChart (
   months: MrrMovements[],
+  onMonth: (month: string) => unknown = () => {},
 )>
   <BarChart
     class="saas-metrics-customers-chart"
     data={bars(months)}
     config={CONFIG}
     x="month"
+    onItemClick={(index: number) => onMonth(months[index].month)}
     label="Paying customers at the end of each month"
     valueAxis={{ allowDecimals: false }}
     style="height: 16rem"

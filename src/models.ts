@@ -140,9 +140,9 @@ export interface ActiveTrial {
 }
 
 /**
- * The trials of a month. started, converted and conversionRate are null when
- * no subscription has a startedAt, because a trial cannot be put in a month
- * without one.
+ * The trials of a month. started, decided, converted and conversionRate are
+ * null when no subscription has a startedAt, because a trial cannot be put
+ * in a month without one.
  */
 export interface Trials {
   month: Month;
@@ -151,12 +151,23 @@ export interface Trials {
   started: number | null;
 
   /**
-   * Of those, the trials that converted by the "as of" day: a payment on or
-   * after the day the trial ended, or a status of active after that day.
+   * Of those, the trials whose outcome is known on the "as of" day: the day
+   * the trial ends has come, the trial converted, or the subscription
+   * ended. started minus decided is the trials still running.
+   */
+  decided: number | null;
+
+  /**
+   * Of the decided trials, the ones that converted by the "as of" day: a
+   * payment on or after the day the trial ended, or a status of active
+   * after that day.
    */
   converted: number | null;
 
-  /** converted divided by started, 0.25 for 25%. Null when started is 0. */
+  /**
+   * converted divided by decided, 0.25 for 25%. A running trial is not in
+   * it. Null when no trial of the month is decided yet.
+   */
   conversionRate: number | null;
 
   /** The subscriptions whose status is trialing now, the soonest to end first. */

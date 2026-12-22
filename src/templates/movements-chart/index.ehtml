@@ -55,9 +55,13 @@ function whole(currency: string): Intl.NumberFormat {
  * The MRR movements of each month as stacked bars: new, expansion and
  * reactivation above zero, contraction and churned below. `months` is what
  * mrrByMonth() returns.
+ *
+ * A click on a month calls `onMonth` with it, "2026-11", so a page can open
+ * that month's detail.
  */
 <MovementsChart (
   months: MrrMovements[],
+  onMonth: (month: string) => unknown = () => {},
   currency: string = "usd",
 )>
   <BarChart
@@ -65,6 +69,7 @@ function whole(currency: string): Intl.NumberFormat {
     data={bars(months)}
     config={CONFIG}
     x="month"
+    onItemClick={(index: number) => onMonth(months[index].month)}
     stack="sign"
     legend
     label="MRR movements by month"

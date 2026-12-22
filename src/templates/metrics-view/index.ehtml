@@ -33,15 +33,37 @@ function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
   }
 }
 
+/* The number on the trial conversion card. With no decided trial there is
+   no rate, and the note under it says why. */
+function trialRate(rate: number | null): string {
+  return rate === null ? "No rate yet" : percent(rate);
+}
+
 /* The line under the trial conversion number. The rate needs the startedAt
    billing stores, and no subscription has one when started is null: every
-   row was written before billing had the field. */
+   row was written before billing had the field. The rate counts only the
+   trials that are decided, so the note says how many those are, and says
+   so in words when every trial of the month is still running. */
 function trialNote(trials: Trials, change: string): string {
-  if (trials.started === null) {
+  if (trials.started === null || trials.decided === null) {
     return "Needs a start date from billing";
   }
 
-  return change || `${trials.converted} of ${trials.started} trials`;
+  if (trials.started === 0) {
+    return "No trial started this month";
+  }
+
+  if (trials.decided === 0) {
+    if (trials.started === 1) {
+      return "The 1 trial started this month is still running";
+    }
+
+    return `All ${trials.started} trials started this month are still running`;
+  }
+
+  const counted = `${trials.converted} of ${trials.decided} finished trials converted`;
+
+  return change ? `${counted}, ${change}` : counted;
 }
 
 function signedMoney(cents: number, currency: string): string {
@@ -108,7 +130,7 @@ function signedMoney(cents: number, currency: string): string {
 
       <StatCard
         label="Trial conversion"
-        value={percent(data.overview.trialConversionRate.value)}
+        value={trialRate(data.overview.trialConversionRate.value)}
         note={trialNote(data.trials, pointChange(data.overview.trialConversionRate))}
         look={changeLook(data.overview.trialConversionRate)}
       />

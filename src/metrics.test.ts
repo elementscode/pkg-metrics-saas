@@ -310,19 +310,25 @@ test("a trial that pays is converted and one that cancels is not", () => {
   const april = trialsOf(history, "2026-04", "2026-06-30");
 
   equal(april.started, 2);
+  equal(april.decided, 2);
   equal(april.converted, 1);
   equal(april.conversionRate, 0.5);
 
-  // Before E's first payment nothing has converted.
+  // Before E's first payment nothing has converted, and neither trial is
+  // decided, so there is no rate.
   equal(trialsOf(history, "2026-04", "2026-04-10").converted, 0);
+  equal(trialsOf(history, "2026-04", "2026-04-10").decided, 0);
+  equal(trialsOf(history, "2026-04", "2026-04-10").conversionRate, null);
 
-  // May: G starts a trial and is still in it. B's second subscription paid
-  // on its first day, so it is not a trial.
+  // May: G starts a trial and is still in it, so May has no decided trial
+  // and no rate. B's second subscription paid on its first day, so it is
+  // not a trial.
   const may = trialsOf(history, "2026-05", "2026-06-30");
 
   equal(may.started, 1);
+  equal(may.decided, 0);
   equal(may.converted, 0);
-  equal(may.conversionRate, 0);
+  equal(may.conversionRate, null);
 
   // January: A, B and D paid on their first day.
   equal(trialsOf(history, "2026-01", "2026-06-30").started, 0);
@@ -340,6 +346,7 @@ test("without a start date the trial counts are null and the running trials are 
   const april = trialsOf(bare, "2026-04", "2026-06-30");
 
   equal(april.started, null);
+  equal(april.decided, null);
   equal(april.converted, null);
   equal(april.conversionRate, null);
   equal(april.active.map((each) => each.customerId), ["G"]);
@@ -397,23 +404,99 @@ test("trials are counted from the stored startedAt and trialEnd", () => {
     refunds: [{ paymentId: refunded.id, amountCents: 10000 }],
   });
 
-  // Six trials started: every one but T4. T1 and T3 converted.
+  // Six trials started: every one but T4. T7 is still running, so five are
+  // decided. T1 and T3 converted.
   const april = trialsOf(stored, "2026-04", "2026-06-30");
 
   equal(april.started, 6);
+  equal(april.decided, 5);
   equal(april.converted, 2);
-  equal(april.conversionRate, 2 / 6);
+  equal(april.conversionRate, 2 / 5);
 
-  // On Apr 16 only T1's trial has ended and been paid. T3's ends Apr 17.
+  // On Apr 16 only T1's trial has ended and been paid. T2 was canceled on
+  // Apr 10 and its trial ended Apr 16, so it is decided too. T3's ends Apr 17.
   equal(trialsOf(stored, "2026-04", "2026-04-16").converted, 1);
+  equal(trialsOf(stored, "2026-04", "2026-04-16").decided, 2);
+  equal(trialsOf(stored, "2026-04", "2026-04-16").conversionRate, 0.5);
 
-  // On Apr 5 four trials have started and none has ended.
+  // On Apr 12 T2 is decided because it was canceled, before its trialEnd.
+  equal(trialsOf(stored, "2026-04", "2026-04-12").decided, 1);
+  equal(trialsOf(stored, "2026-04", "2026-04-12").conversionRate, 0);
+
+  // On Apr 5 four trials have started and none is decided: no rate.
   equal(trialsOf(stored, "2026-04", "2026-04-05").started, 4);
+  equal(trialsOf(stored, "2026-04", "2026-04-05").decided, 0);
   equal(trialsOf(stored, "2026-04", "2026-04-05").converted, 0);
+  equal(trialsOf(stored, "2026-04", "2026-04-05").conversionRate, null);
 
   // The running trial ends on the day of its trialEnd and would add two
   // times the price.
   equal(april.active.map((each) => [each.customerId, each.endsOn, each.monthlyCents]), [["T7", "2026-07-01", 20000]]);
+});
+
+test("a running trial is left out of the conversion rate: 4 converted of 7 decided", () => {
+  /*
+   * Ten trials started in June, seen on Jun 25.
+   *
+   * R1 to R4   trial to Jun 15, paid on Jun 15: converted.
+   * R5 to R7   trial to Jun 16, canceled when it ended, never paid: decided
+   *            and not converted.
+   * R8 to R10  trial to Jul 5, trialing: still running.
+   *
+   * One trial started in May, to May 15, paid on May 15: May is 1 of 1.
+   */
+  const subscriptions: MetricSubscription[] = [
+    subscription("m1", "M1", { startedAt: at("2026-05-01"), trialEnd: at("2026-05-15") }),
+  ];
+
+  const payments: MetricPayment[] = [payment("m1", "2026-05-15"), payment("m1", "2026-06-15")];
+
+  for (let index = 1; index <= 10; index++) {
+    const id = `r${index}`;
+    const started = at(index < 10 ? `2026-06-0${index}` : "2026-06-10");
+
+    if (index <= 4) {
+      subscriptions.push(subscription(id, id.toUpperCase(), { startedAt: started, trialEnd: at("2026-06-15") }));
+      payments.push(payment(id, "2026-06-15"));
+    } else if (index <= 7) {
+      subscriptions.push(subscription(id, id.toUpperCase(), {
+        status: "canceled",
+        canceledAt: at("2026-06-16"),
+        startedAt: started,
+        trialEnd: at("2026-06-16"),
+      }));
+    } else {
+      subscriptions.push(subscription(id, id.toUpperCase(), {
+        status: "trialing",
+        startedAt: started,
+        trialEnd: at("2026-07-05"),
+      }));
+    }
+  }
+
+  const running = historyOf({ subscriptions, payments, refunds: [] });
+  const june = trialsOf(running, "2026-06", "2026-06-25");
+
+  equal(june.started, 10);
+  equal(june.decided, 7);
+  equal(june.converted, 4);
+  equal(june.conversionRate, 4 / 7);
+  equal(`${((june.conversionRate ?? 0) * 100).toFixed(1)}%`, "57.1%");
+  equal(june.active.length, 3);
+
+  // The overview compares the same rule for both months: 4 of 7 against 1 of 1.
+  const overview = overviewOf(running, "2026-06-25");
+
+  equal(overview.trialConversionRate.value, 4 / 7);
+  equal(overview.trialConversionRate.previous, 1);
+
+  // On Jun 12 no trial of June is decided, so the rate is null and not 0.
+  const early = trialsOf(running, "2026-06", "2026-06-12");
+
+  equal(early.started, 10);
+  equal(early.decided, 0);
+  equal(early.conversionRate, null);
+  equal(overviewOf(running, "2026-06-12").trialConversionRate, { value: null, previous: 1, change: null });
 });
 
 test("a stored quantity of 2 is expansion in the month the payments changed", () => {
@@ -515,7 +598,8 @@ test("overview has each headline number and the same number for the month before
   equal(overview.customerChurnRate, { value: 0, previous: 0, change: 0 });
   equal(overview.revenueChurnRate, { value: 0, previous: 0, change: 0 });
 
-  // No trial started in June. One started in May and has not paid.
-  equal(overview.trialConversionRate, { value: null, previous: 0, change: null });
+  // No trial started in June. One started in May and is still running, so
+  // neither month has a decided trial.
+  equal(overview.trialConversionRate, { value: null, previous: null, change: null });
   equal(overview.revenueAtRisk, { value: 10000, previous: null, change: null });
 });
