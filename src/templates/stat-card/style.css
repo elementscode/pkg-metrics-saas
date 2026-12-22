@@ -8,6 +8,18 @@
     min-width: 0;
   }
 
+  /* Cards in one row are one height: the card fills the row's height, and
+     the label keeps room for two lines, so a long label does not push the
+     number of its card lower than its neighbours'. */
+  .saas-metrics-stat,
+  .saas-metrics-stat > .card {
+    height: 100%;
+  }
+
+  .saas-metrics-stat .eyebrow {
+    min-height: 2lh;
+  }
+
   .saas-metrics-stat-value {
     margin: 0;
     font-size: clamp(var(--text-lg), 11.5cqi, var(--text-3xl));
@@ -18,8 +30,9 @@
 
   .saas-metrics-stat-note {
     margin: 0;
-    font-size: clamp(var(--text-xs), 6cqi, var(--text-sm));
-    white-space: nowrap;
+    /* A long note wraps to a second line. It is never cut off. */
+    min-height: 2lh;
+    font-size: var(--text-sm);
     color: var(--ink-soft);
     font-variant-numeric: tabular-nums lining-nums;
   }
