@@ -1,0 +1,35 @@
+import type { ChartConfig } from "@elements/ui/chart";
+import { BarChart } from "@elements/ui/chart-bar";
+import { monthName } from "../../format";
+import { MrrMovements } from "../../models";
+
+const CONFIG: ChartConfig = {
+  customers: { label: "Paying customers", color: "var(--chart-2)" },
+};
+
+interface Bar {
+  month: string;
+  customers: number;
+}
+
+function bars(months: MrrMovements[]): Bar[] {
+  return months.map((each) => ({ month: monthName(each.month), customers: each.endCustomers }));
+}
+
+/**
+ * The paying customers at the end of each month. `months` is what
+ * mrrByMonth() returns.
+ */
+<CustomersChart (
+  months: MrrMovements[],
+)>
+  <BarChart
+    class="saas-metrics-customers-chart"
+    data={bars(months)}
+    config={CONFIG}
+    x="month"
+    label="Paying customers at the end of each month"
+    valueAxis={{ allowDecimals: false }}
+    style="height: 16rem"
+  />
+</CustomersChart>

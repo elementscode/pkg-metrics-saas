@@ -1,0 +1,218 @@
+import "./style.css";
+import { Badge } from "@elements/ui/badge";
+import { Card, CardContent } from "@elements/ui/card";
+import { Empty } from "@elements/ui/empty";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import {
+  changeLook,
+  count,
+  dayName,
+  kindName,
+  money,
+  monthName,
+  percent,
+  pointChange,
+  relativeChange,
+} from "../../format";
+import { MetricsViewData, MovementKind, Trials } from "../../models";
+import { CustomersChart } from "../customers-chart";
+import { MovementsChart } from "../movements-chart";
+import { MrrChart } from "../mrr-chart";
+import { StatCard } from "../stat-card";
+
+function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
+  switch (kind) {
+    case "churned":
+      return "danger";
+
+    case "contraction":
+      return "warning";
+
+    default:
+      return "success";
+  }
+}
+
+/* The line under the trial conversion number. Billing has no start date
+   for a subscription yet, and the rate cannot be computed without one. */
+function trialNote(trials: Trials, change: string): string {
+  if (trials.started === null) {
+    return "Needs a start date from billing";
+  }
+
+  return change || `${trials.converted} of ${trials.started} trials`;
+}
+
+function signedMoney(cents: number, currency: string): string {
+  return cents > 0 ? `+${money(cents, currency)}` : money(cents, currency);
+}
+
+/**
+ * The whole content of the metrics page: the headline numbers, MRR by
+ * month, its movements, paying customers, this month's movements customer
+ * by customer, the subscriptions that are past due and the trials that are
+ * running. data is what metricsPage(req) returns.
+ */
+<MetricsView (
+  data: MetricsViewData,
+)>
+  <div class="saas-metrics stack is-xl">
+    <header class="stack is-xs">
+      <h1>Metrics</h1>
+      <p class="lede">Recurring revenue as of {dayName(data.overview.asOf)}.</p>
+    </header>
+
+    <div class="saas-metrics-stats">
+      <StatCard
+        label="MRR"
+        value={money(data.overview.mrr.value, data.overview.currency)}
+        note={relativeChange(data.overview.mrr)}
+        look={changeLook(data.overview.mrr)}
+      />
+
+      <StatCard
+        label="ARR"
+        value={money(data.overview.arr.value, data.overview.currency)}
+        note={relativeChange(data.overview.arr)}
+        look={changeLook(data.overview.arr)}
+      />
+
+      <StatCard
+        label="Paying customers"
+        value={count(data.overview.payingCustomers.value)}
+        note={relativeChange(data.overview.payingCustomers)}
+        look={changeLook(data.overview.payingCustomers)}
+      />
+
+      <StatCard
+        label="ARPU"
+        value={money(data.overview.arpu.value, data.overview.currency)}
+        note={relativeChange(data.overview.arpu)}
+        look={changeLook(data.overview.arpu)}
+      />
+
+      <StatCard
+        label="Net revenue retention"
+        value={percent(data.overview.netRevenueRetention.value)}
+        note={pointChange(data.overview.netRevenueRetention)}
+        look={changeLook(data.overview.netRevenueRetention)}
+      />
+
+      <StatCard
+        label="Customer churn"
+        value={percent(data.overview.customerChurnRate.value)}
+        note={pointChange(data.overview.customerChurnRate)}
+        look={changeLook(data.overview.customerChurnRate, false)}
+      />
+
+      <StatCard
+        label="Trial conversion"
+        value={percent(data.overview.trialConversionRate.value)}
+        note={trialNote(data.trials, pointChange(data.overview.trialConversionRate))}
+        look={changeLook(data.overview.trialConversionRate)}
+      />
+
+      <StatCard
+        label="Revenue at risk"
+        value={money(data.overview.revenueAtRisk.value, data.overview.currency)}
+        note={`${data.failed.subscriptions.length} past due`}
+      />
+    </div>
+
+    <Card title="MRR by month">
+      <CardContent>
+        <MrrChart months={data.months} currency={data.overview.currency} />
+      </CardContent>
+    </Card>
+
+    <div class="saas-metrics-panels">
+      <Card title="MRR movements" description="New, expansion and reactivation add. Contraction and churn take away.">
+        <CardContent>
+          <MovementsChart months={data.months} currency={data.overview.currency} />
+        </CardContent>
+      </Card>
+
+      <Card title="Paying customers" description="At the end of each month.">
+        <CardContent>
+          <CustomersChart months={data.months} />
+        </CardContent>
+      </Card>
+    </div>
+
+    <section class="stack is-md">
+      <h2>Movements in {monthName(data.movements.month)}</h2>
+
+      <Empty e:if={data.movements.customers.length === 0} variant="outline" class="flex-none"
+             title="No movements this month." description="A customer appears here when their MRR changes." />
+
+      <Table e:if={data.movements.customers.length > 0} label="MRR movements by customer">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Customer</TableHead>
+              <TableHead>Movement</TableHead>
+              <TableHead align="end">MRR before</TableHead>
+              <TableHead align="end">MRR after</TableHead>
+              <TableHead align="end">Change</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={each of data.movements.customers}>
+              <TableCell>{each.customerName || each.customerEmail || each.customerId}</TableCell>
+              <TableCell><Badge variant={kindLook(each.kind)}>{kindName(each.kind)}</Badge></TableCell>
+              <TableCell align="end">{money(each.startCents, data.overview.currency)}</TableCell>
+              <TableCell align="end">{money(each.endCents, data.overview.currency)}</TableCell>
+              <TableCell align="end">{signedMoney(each.changeCents, data.overview.currency)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </section>
+
+    <section e:if={data.failed.subscriptions.length > 0} class="stack is-md">
+      <h2>Past due</h2>
+
+      <Table label="Past due subscriptions">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Customer</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead align="end">MRR at risk</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={each of data.failed.subscriptions}>
+              <TableCell>{each.customerName || each.customerEmail || each.customerId}</TableCell>
+              <TableCell><Badge variant="warning">Past due</Badge></TableCell>
+              <TableCell align="end">{money(each.monthlyCents, data.overview.currency)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </section>
+
+    <section e:if={data.trials.active.length > 0} class="stack is-md">
+      <h2>Trials running</h2>
+
+      <Table label="Trials running">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Customer</TableHead>
+              <TableHead>Ends</TableHead>
+              <TableHead align="end">MRR when it converts</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={each of data.trials.active}>
+              <TableCell>{each.customerName || each.customerEmail || each.customerId}</TableCell>
+              <TableCell>{dayName(each.endsOn)}</TableCell>
+              <TableCell align="end">{money(each.monthlyCents, data.overview.currency)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </section>
+  </div>
+</MetricsView>

@@ -1,0 +1,75 @@
+import type { ChartConfig } from "@elements/ui/chart";
+import { BarChart } from "@elements/ui/chart-bar";
+import { monthName } from "../../format";
+import { MrrMovements } from "../../models";
+
+/* What adds to MRR is drawn above zero and what takes from it below. */
+const CONFIG: ChartConfig = {
+  added: { label: "New", color: "var(--chart-1)" },
+  expansion: { label: "Expansion", color: "var(--chart-2)" },
+  reactivation: { label: "Reactivation", color: "var(--chart-3)" },
+  contraction: { label: "Contraction", color: "var(--chart-4)" },
+  churned: { label: "Churned", color: "var(--chart-5)" },
+};
+
+/* One month of the chart, in whole units of the currency. Contraction and
+   churned are below zero. The key of new MRR is `added`, because `new` is
+   a word of the language. */
+interface Bar {
+  month: string;
+  added: number;
+  expansion: number;
+  reactivation: number;
+  contraction: number;
+  churned: number;
+}
+
+function bars(months: MrrMovements[]): Bar[] {
+  return months.map((each) => ({
+    month: monthName(each.month),
+    added: each.newCents / 100,
+    expansion: each.expansionCents / 100,
+    reactivation: each.reactivationCents / 100,
+    contraction: -each.contractionCents / 100,
+    churned: -each.churnedCents / 100,
+  }));
+}
+
+function compact(currency: string): Intl.NumberFormat {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: (currency || "usd").toUpperCase(),
+    notation: "compact",
+  });
+}
+
+function whole(currency: string): Intl.NumberFormat {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: (currency || "usd").toUpperCase(),
+    maximumFractionDigits: 0,
+  });
+}
+
+/**
+ * The MRR movements of each month as stacked bars: new, expansion and
+ * reactivation above zero, contraction and churned below. `months` is what
+ * mrrByMonth() returns.
+ */
+<MovementsChart (
+  months: MrrMovements[],
+  currency: string = "usd",
+)>
+  <BarChart
+    class="saas-metrics-movements-chart"
+    data={bars(months)}
+    config={CONFIG}
+    x="month"
+    stack="sign"
+    legend
+    label="MRR movements by month"
+    valueAxis={{ tickFormatter: (value: number) => compact(currency).format(value) }}
+    tooltip={{ formatter: (value: unknown) => whole(currency).format(Number(value)) }}
+    style="height: 16rem"
+  />
+</MovementsChart>

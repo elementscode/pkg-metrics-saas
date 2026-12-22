@@ -1,0 +1,670 @@
+import {
+  ActiveTrial,
+  CustomerMovement,
+  Day,
+  FailedPayments,
+  MetricPayment,
+  Month,
+  MovementKind,
+  MrrMovements,
+  Overview,
+  PastDue,
+  Records,
+  Stat,
+  Trials,
+} from "./models";
+
+/**
+ * The math of every metric, as pure functions over plain arrays. Nothing
+ * here reads a database or the clock: each function is given a History and
+ * the day or month to compute, so a test can check it with rows written by
+ * hand.
+ *
+ * How a subscription's MRR is known for a day in the past. Billing keeps
+ * the state a subscription has now and every payment it made, so the past
+ * is read from the payments:
+ *
+ * - A payment counts when it belongs to the subscription, paid more than
+ *   its tax, and was not refunded in full.
+ * - A subscription starts paying on the day of its first counted payment.
+ * - Its quantity from a payment on is that payment's amount before tax
+ *   divided by the price, rounded, and at least 1.
+ * - Its MRR is the price times the quantity for a monthly price, and a
+ *   twelfth of that, rounded to a cent, for a yearly price.
+ * - It stops paying on the day it was canceled: the day of canceledAt when
+ *   its status is not active, trialing or past_due. Without a canceledAt
+ *   that is the day of currentPeriodEnd, and without that the end of the
+ *   period its last payment paid for.
+ *
+ * A past_due subscription still counts in MRR. failedPaymentsOf lists it as
+ * revenue at risk.
+ */
+
+/* One change of a subscription's MRR: from this day on it is this much. */
+interface Step {
+  day: Day;
+  cents: number;
+}
+
+/* A subscription as the metrics see it over time. */
+interface Timeline {
+  id: string;
+  customerId: string;
+  status: string;
+
+  /* The price per month at quantity one. */
+  unitCents: number;
+  steps: Step[];
+
+  /* The first day the subscription no longer pays, or null while it does. */
+  end: Day | null;
+  startedOn: Day | null;
+  firstPaidOn: Day | null;
+  periodEndsOn: Day | null;
+}
+
+interface Person {
+  name: string;
+  email: string;
+}
+
+/** The records, arranged once so each metric is a short pass over them. */
+export interface History {
+  timelines: Timeline[];
+  people: Map<string, Person>;
+
+  /* The first day each customer paid for any subscription. */
+  firstPaidOn: Map<string, Day>;
+
+  /* True when at least one subscription came with a startedAt. */
+  hasStartDates: boolean;
+  currency: string;
+}
+
+/** The UTC day of a time, "2026-12-22". */
+export function dayOf(at: Date | string): Day {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+/** The month of a day, "2026-12". */
+export function monthOf(day: Day): Month {
+  return day.slice(0, 7);
+}
+
+/** The month that many months after a month. A negative count goes back. */
+export function addMonths(month: Month, count: number): Month {
+  const year = Number(month.slice(0, 4));
+  const index = Number(month.slice(5, 7)) - 1 + count;
+
+  return new Date(Date.UTC(year, index, 1)).toISOString().slice(0, 7);
+}
+
+/** The last day of a month. */
+export function lastDayOf(month: Month): Day {
+  const year = Number(month.slice(0, 4));
+  const index = Number(month.slice(5, 7));
+
+  // Day zero of the next month is the last day of this one.
+  return new Date(Date.UTC(year, index, 0)).toISOString().slice(0, 10);
+}
+
+/* The day a period that began on a day ends: one month or one year later. */
+function periodEnd(day: Day, interval: "month" | "year"): Day {
+  const at = new Date(`${day}T00:00:00Z`);
+
+  if (interval === "year") {
+    at.setUTCFullYear(at.getUTCFullYear() + 1);
+  } else {
+    at.setUTCMonth(at.getUTCMonth() + 1);
+  }
+
+  return dayOf(at);
+}
+
+function isLive(status: string): boolean {
+  return status === "active" || status === "trialing" || status === "past_due";
+}
+
+/* The price per month in whole cents: a yearly price counts as a twelfth. */
+function monthly(amountCents: number, interval: "month" | "year" | null): number {
+  if (interval === "year") {
+    return Math.round(amountCents / 12);
+  }
+
+  if (interval === "month") {
+    return amountCents;
+  }
+
+  return 0;
+}
+
+/**
+ * Arranges the records for the metric functions. Build it once and pass it
+ * to each of them.
+ */
+export function historyOf(records: Records): History {
+  const refunded = new Map<string, number>();
+
+  for (const refund of records.refunds) {
+    refunded.set(refund.paymentId, (refunded.get(refund.paymentId) ?? 0) + refund.amountCents);
+  }
+
+  const paid = new Map<string, MetricPayment[]>();
+
+  for (const payment of records.payments) {
+    if (!payment.subscriptionId || payment.status === "refunded") {
+      continue;
+    }
+
+    if (payment.grossCents - payment.taxCents <= 0) {
+      continue;
+    }
+
+    if ((refunded.get(payment.id) ?? 0) >= payment.grossCents) {
+      continue;
+    }
+
+    const list = paid.get(payment.subscriptionId);
+
+    if (list) {
+      list.push(payment);
+    } else {
+      paid.set(payment.subscriptionId, [payment]);
+    }
+  }
+
+  const history: History = {
+    timelines: [],
+    people: new Map(),
+    firstPaidOn: new Map(),
+    hasStartDates: false,
+    currency: "usd",
+  };
+
+  for (const subscription of records.subscriptions) {
+    const payments = (paid.get(subscription.id) ?? []).sort(
+      (a, b) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime(),
+    );
+
+    const steps: Step[] = [];
+
+    if (subscription.interval) {
+      for (const payment of payments) {
+        const before = payment.grossCents - payment.taxCents;
+        const quantity = subscription.amountCents > 0 ? Math.max(1, Math.round(before / subscription.amountCents)) : 1;
+        const cents = monthly(subscription.amountCents * quantity, subscription.interval);
+        const last = steps[steps.length - 1];
+
+        if (!last || last.cents !== cents) {
+          steps.push({ day: dayOf(payment.occurredAt), cents });
+        }
+      }
+    }
+
+    let end: Day | null = null;
+
+    if (!isLive(subscription.status)) {
+      if (subscription.canceledAt) {
+        end = dayOf(subscription.canceledAt);
+      } else if (subscription.currentPeriodEnd) {
+        end = dayOf(subscription.currentPeriodEnd);
+      } else if (payments.length > 0 && subscription.interval) {
+        end = periodEnd(dayOf(payments[payments.length - 1].occurredAt), subscription.interval);
+      }
+    }
+
+    const firstPaidOn = steps.length > 0 ? steps[0].day : null;
+
+    history.timelines.push({
+      id: subscription.id,
+      customerId: subscription.customerId,
+      status: subscription.status,
+      unitCents: monthly(subscription.amountCents, subscription.interval),
+      steps,
+      end,
+      startedOn: subscription.startedAt ? dayOf(subscription.startedAt) : null,
+      firstPaidOn,
+      periodEndsOn: subscription.currentPeriodEnd ? dayOf(subscription.currentPeriodEnd) : null,
+    });
+
+    if (subscription.startedAt) {
+      history.hasStartDates = true;
+    }
+
+    if (subscription.currency) {
+      history.currency = subscription.currency;
+    }
+
+    if (!history.people.has(subscription.customerId)) {
+      history.people.set(subscription.customerId, {
+        name: subscription.customerName ?? "",
+        email: subscription.customerEmail ?? "",
+      });
+    }
+
+    const known = history.firstPaidOn.get(subscription.customerId);
+
+    if (firstPaidOn && (!known || firstPaidOn < known)) {
+      history.firstPaidOn.set(subscription.customerId, firstPaidOn);
+    }
+  }
+
+  return history;
+}
+
+/* A subscription's MRR at the end of a day. */
+function centsOn(timeline: Timeline, day: Day): number {
+  if (timeline.end !== null && timeline.end <= day) {
+    return 0;
+  }
+
+  let cents = 0;
+
+  for (const step of timeline.steps) {
+    if (step.day > day) {
+      break;
+    }
+
+    cents = step.cents;
+  }
+
+  return cents;
+}
+
+/* Each paying customer's MRR at the end of a day. Customers at zero are left out. */
+function customersOn(history: History, day: Day): Map<string, number> {
+  const byCustomer = new Map<string, number>();
+
+  for (const timeline of history.timelines) {
+    const cents = centsOn(timeline, day);
+
+    if (cents > 0) {
+      byCustomer.set(timeline.customerId, (byCustomer.get(timeline.customerId) ?? 0) + cents);
+    }
+  }
+
+  return byCustomer;
+}
+
+function sum(values: Iterable<number>): number {
+  let total = 0;
+
+  for (const value of values) {
+    total += value;
+  }
+
+  return total;
+}
+
+/**
+ * Monthly recurring revenue at the end of a day, in cents: the sum, over
+ * the subscriptions that are paying on that day, of the price per month
+ * times the quantity. A yearly price counts as a twelfth. A trial that has
+ * not paid and a canceled subscription count nothing.
+ */
+export function mrrOf(history: History, asOf: Day): number {
+  return sum(customersOn(history, asOf).values());
+}
+
+/** The customers with MRR above zero at the end of a day. */
+export function payingCustomersOf(history: History, asOf: Day): number {
+  return customersOn(history, asOf).size;
+}
+
+/**
+ * How MRR changed in a month, customer by customer. Each customer's MRR on
+ * the last day of the month before is compared with their MRR on the last
+ * day of the month, or on asOf when that day comes first:
+ *
+ * - new: zero before, above zero after, and the customer never paid before
+ *   this month.
+ * - reactivation: zero before, above zero after, and the customer paid in
+ *   an earlier month.
+ * - churned: above zero before, zero after. The whole amount before counts.
+ * - expansion: above zero both times and higher after. The rise counts.
+ * - contraction: above zero both times and lower after. The fall counts.
+ *
+ * Each customer is in one group at most, so
+ * end = start + new + expansion + reactivation - contraction - churned.
+ * A customer who starts and cancels inside the same month is in neither
+ * number and makes no movement.
+ */
+export function mrrMovementsOf(history: History, month: Month, asOf?: Day): MrrMovements {
+  const startDay = lastDayOf(addMonths(month, -1));
+  let endDay = lastDayOf(month);
+
+  if (asOf && asOf < endDay) {
+    endDay = asOf;
+  }
+
+  const before = customersOn(history, startDay);
+  const after = customersOn(history, endDay);
+
+  const result: MrrMovements = {
+    month,
+    startCents: sum(before.values()),
+    newCents: 0,
+    expansionCents: 0,
+    reactivationCents: 0,
+    contractionCents: 0,
+    churnedCents: 0,
+    endCents: sum(after.values()),
+    startCustomers: before.size,
+    endCustomers: after.size,
+    newCustomers: 0,
+    churnedCustomers: 0,
+    reactivatedCustomers: 0,
+    customers: [],
+  };
+
+  for (const customerId of new Set([...before.keys(), ...after.keys()])) {
+    const startCents = before.get(customerId) ?? 0;
+    const endCents = after.get(customerId) ?? 0;
+
+    if (startCents === endCents) {
+      continue;
+    }
+
+    let kind: MovementKind;
+
+    if (startCents === 0) {
+      const firstPaidOn = history.firstPaidOn.get(customerId);
+
+      if (firstPaidOn && firstPaidOn <= startDay) {
+        kind = "reactivation";
+        result.reactivationCents += endCents;
+        result.reactivatedCustomers += 1;
+      } else {
+        kind = "new";
+        result.newCents += endCents;
+        result.newCustomers += 1;
+      }
+    } else if (endCents === 0) {
+      kind = "churned";
+      result.churnedCents += startCents;
+      result.churnedCustomers += 1;
+    } else if (endCents > startCents) {
+      kind = "expansion";
+      result.expansionCents += endCents - startCents;
+    } else {
+      kind = "contraction";
+      result.contractionCents += startCents - endCents;
+    }
+
+    const person = history.people.get(customerId);
+
+    result.customers.push({
+      customerId,
+      customerName: person?.name ?? "",
+      customerEmail: person?.email ?? "",
+      kind,
+      startCents,
+      endCents,
+      changeCents: endCents - startCents,
+    });
+  }
+
+  result.customers.sort(
+    (a, b) => Math.abs(b.changeCents) - Math.abs(a.changeCents) || a.customerId.localeCompare(b.customerId),
+  );
+
+  return result;
+}
+
+/**
+ * The movements of each of the last `months` months, the oldest first,
+ * ending with the month of asOf. The last month stops at asOf.
+ */
+export function mrrByMonthOf(history: History, months: number, asOf: Day): MrrMovements[] {
+  const last = monthOf(asOf);
+  const series: MrrMovements[] = [];
+
+  for (let back = months - 1; back >= 0; back--) {
+    series.push(mrrMovementsOf(history, addMonths(last, -back), asOf));
+  }
+
+  return series;
+}
+
+/**
+ * Customer churn rate of a month: the customers who paid on the last day
+ * of the month before and pay nothing at the end of the month, divided by
+ * the customers who paid on the last day of the month before. 0.05 is 5%.
+ * It is 0 when no customer paid at the start.
+ */
+export function customerChurnRateOf(history: History, month: Month, asOf?: Day): number {
+  const movements = mrrMovementsOf(history, month, asOf);
+
+  if (movements.startCustomers === 0) {
+    return 0;
+  }
+
+  return movements.churnedCustomers / movements.startCustomers;
+}
+
+/**
+ * Gross revenue churn rate of a month: churned MRR plus contraction MRR,
+ * divided by MRR at the start of the month. Expansion is not taken off.
+ * It is 0 when MRR at the start is 0.
+ */
+export function revenueChurnRateOf(history: History, month: Month, asOf?: Day): number {
+  const movements = mrrMovementsOf(history, month, asOf);
+
+  if (movements.startCents === 0) {
+    return 0;
+  }
+
+  return (movements.churnedCents + movements.contractionCents) / movements.startCents;
+}
+
+/**
+ * Net revenue retention of a month: MRR at the end of the month from the
+ * customers who paid at the start (start + expansion - contraction -
+ * churned), divided by MRR at the start. 1.1 is 110%. New and reactivated
+ * customers are not in it. It is null when MRR at the start is 0.
+ */
+export function netRevenueRetentionOf(history: History, month: Month, asOf?: Day): number | null {
+  const movements = mrrMovementsOf(history, month, asOf);
+
+  if (movements.startCents === 0) {
+    return null;
+  }
+
+  const kept =
+    movements.startCents + movements.expansionCents - movements.contractionCents - movements.churnedCents;
+
+  return kept / movements.startCents;
+}
+
+/**
+ * Average revenue per customer at the end of a day, in cents: MRR divided
+ * by the paying customers, rounded to a cent. It is 0 with no paying
+ * customer.
+ */
+export function arpuOf(history: History, asOf: Day): number {
+  const customers = customersOn(history, asOf);
+
+  if (customers.size === 0) {
+    return 0;
+  }
+
+  return Math.round(sum(customers.values()) / customers.size);
+}
+
+/**
+ * Lifetime value of a customer, in cents: ARPU on asOf divided by the
+ * average customer churn rate of the six whole months before the month of
+ * asOf, rounded to a cent. It is null when that average is 0, because no
+ * churn gives no finite lifetime.
+ */
+export function ltvOf(history: History, asOf: Day): number | null {
+  const month = monthOf(asOf);
+  let total = 0;
+
+  for (let back = 1; back <= 6; back++) {
+    total += customerChurnRateOf(history, addMonths(month, -back));
+  }
+
+  const churn = total / 6;
+
+  if (churn === 0) {
+    return null;
+  }
+
+  return Math.round(arpuOf(history, asOf) / churn);
+}
+
+/**
+ * The trials of a month. A subscription had a trial when its startedAt day
+ * is before the day of its first payment, or when it has never paid.
+ *
+ * - started: the trials whose startedAt is in the month.
+ * - converted: of those, the trials whose first payment is on or before
+ *   asOf.
+ * - conversionRate: converted divided by started, null when started is 0.
+ * - active: the subscriptions whose status is trialing now, each with the
+ *   day its currentPeriodEnd falls on, the soonest first.
+ *
+ * started, converted and conversionRate are null when no subscription has
+ * a startedAt.
+ */
+export function trialsOf(history: History, month: Month, asOf: Day): Trials {
+  const active: ActiveTrial[] = [];
+  let started = 0;
+  let converted = 0;
+
+  for (const timeline of history.timelines) {
+    if (timeline.status === "trialing") {
+      const person = history.people.get(timeline.customerId);
+
+      active.push({
+        subscriptionId: timeline.id,
+        customerId: timeline.customerId,
+        customerName: person?.name ?? "",
+        customerEmail: person?.email ?? "",
+        endsOn: timeline.periodEndsOn,
+        monthlyCents: timeline.unitCents,
+      });
+    }
+
+    if (!timeline.startedOn || monthOf(timeline.startedOn) !== month || timeline.startedOn > asOf) {
+      continue;
+    }
+
+    if (timeline.firstPaidOn !== null && timeline.firstPaidOn <= timeline.startedOn) {
+      continue;
+    }
+
+    started += 1;
+
+    if (timeline.firstPaidOn !== null && timeline.firstPaidOn <= asOf) {
+      converted += 1;
+    }
+  }
+
+  active.sort(
+    (a, b) => (a.endsOn ?? "9999").localeCompare(b.endsOn ?? "9999") || a.subscriptionId.localeCompare(b.subscriptionId),
+  );
+
+  if (!history.hasStartDates) {
+    return { month, started: null, converted: null, conversionRate: null, active };
+  }
+
+  return {
+    month,
+    started,
+    converted,
+    conversionRate: started === 0 ? null : converted / started,
+    active,
+  };
+}
+
+/**
+ * Revenue at risk: the subscriptions whose status is past_due now, each
+ * with its MRR on asOf, and the sum. Billing keeps the status a
+ * subscription has now, so this is right for today and not for a day in
+ * the past.
+ */
+export function failedPaymentsOf(history: History, asOf: Day): FailedPayments {
+  const subscriptions: PastDue[] = [];
+
+  for (const timeline of history.timelines) {
+    if (timeline.status !== "past_due") {
+      continue;
+    }
+
+    const person = history.people.get(timeline.customerId);
+
+    subscriptions.push({
+      subscriptionId: timeline.id,
+      customerId: timeline.customerId,
+      customerName: person?.name ?? "",
+      customerEmail: person?.email ?? "",
+      monthlyCents: centsOn(timeline, asOf),
+    });
+  }
+
+  subscriptions.sort(
+    (a, b) => b.monthlyCents - a.monthlyCents || a.subscriptionId.localeCompare(b.subscriptionId),
+  );
+
+  return {
+    asOf,
+    atRiskCents: sum(subscriptions.map((each) => each.monthlyCents)),
+    subscriptions,
+  };
+}
+
+function stat(value: number | null, previous: number | null): Stat {
+  return {
+    value,
+    previous,
+    change: value === null || previous === null ? null : value - previous,
+  };
+}
+
+/**
+ * The headline numbers for a dashboard's stat cards, each with the same
+ * number for the month before.
+ *
+ * MRR, ARR (MRR times 12), paying customers, ARPU and LTV are taken on
+ * asOf and compared with the last day of the month before. Net revenue
+ * retention, customer churn, revenue churn and trial conversion are the
+ * month of asOf so far, compared with the whole month before. Revenue at
+ * risk has no earlier number, because billing keeps no past statuses.
+ */
+export function overviewOf(history: History, asOf: Day): Overview {
+  const month = monthOf(asOf);
+  const lastMonth = addMonths(month, -1);
+  const before = lastDayOf(lastMonth);
+  const mrr = mrrOf(history, asOf);
+  const mrrBefore = mrrOf(history, before);
+
+  return {
+    asOf,
+    month,
+    currency: history.currency,
+    mrr: stat(mrr, mrrBefore),
+    arr: stat(mrr * 12, mrrBefore * 12),
+    payingCustomers: stat(payingCustomersOf(history, asOf), payingCustomersOf(history, before)),
+    arpu: stat(arpuOf(history, asOf), arpuOf(history, before)),
+    ltv: stat(ltvOf(history, asOf), ltvOf(history, before)),
+    netRevenueRetention: stat(
+      netRevenueRetentionOf(history, month, asOf),
+      netRevenueRetentionOf(history, lastMonth),
+    ),
+    customerChurnRate: stat(
+      customerChurnRateOf(history, month, asOf),
+      customerChurnRateOf(history, lastMonth),
+    ),
+    revenueChurnRate: stat(
+      revenueChurnRateOf(history, month, asOf),
+      revenueChurnRateOf(history, lastMonth),
+    ),
+    trialConversionRate: stat(
+      trialsOf(history, month, asOf).conversionRate,
+      trialsOf(history, lastMonth, asOf).conversionRate,
+    ),
+    revenueAtRisk: stat(failedPaymentsOf(history, asOf).atRiskCents, null),
+  };
+}

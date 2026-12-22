@@ -1,0 +1,17 @@
+import "./style.css";
+import { MetricsViewData } from "../../models";
+import { MetricsView } from "../../templates/metrics-view";
+
+<html lang="en" (
+  data: MetricsViewData,
+)>
+  <head>
+    <title>Metrics</title>
+    <meta name="description" content="Recurring revenue, its movements, churn, retention and trials.">
+  </head>
+  <body>
+    <main class="container stack is-xl">
+      <MetricsView {data} />
+    </main>
+  </body>
+</html>

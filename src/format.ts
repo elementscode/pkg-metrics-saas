@@ -1,0 +1,114 @@
+import { MovementKind, Stat } from "./models";
+
+/* How the templates write money, rates, months and changes. */
+
+const whole = new Map<string, Intl.NumberFormat>();
+
+/** An amount of whole cents in whole units of its currency, such as "$12,400". */
+export function money(cents: number | null, currency: string = "usd"): string {
+  if (cents === null) {
+    return "n/a";
+  }
+
+  const code = (currency || "usd").toUpperCase();
+  let formatter = whole.get(code);
+
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-US", { style: "currency", currency: code, maximumFractionDigits: 0 });
+    whole.set(code, formatter);
+  }
+
+  return formatter.format(cents / 100);
+}
+
+const counts = new Intl.NumberFormat("en-US");
+
+/** A count such as "1,204". */
+export function count(value: number | null): string {
+  return value === null ? "n/a" : counts.format(value);
+}
+
+/** A fraction as a percentage with one decimal: 0.054 is "5.4%". */
+export function percent(rate: number | null): string {
+  return rate === null ? "n/a" : `${(rate * 100).toFixed(1)}%`;
+}
+
+const MONTH: Intl.DateTimeFormatOptions = { month: "short", year: "2-digit", timeZone: "UTC" };
+
+/** A month such as "2026-12" as "Dec 26". */
+export function monthName(month: string): string {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", MONTH);
+}
+
+const DAY: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeZone: "UTC" };
+
+/** A day such as "2026-12-14" as "Dec 14, 2026", or "" for none. */
+export function dayName(day: string | null): string {
+  if (!day) {
+    return "";
+  }
+
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", DAY);
+}
+
+function signed(text: string, value: number): string {
+  return value > 0 ? `+${text}` : text;
+}
+
+/**
+ * The change of a money or count Stat from the month before, as a
+ * percentage of the earlier number: "+4.2% from last month". It is "" when
+ * there is no earlier number to compare with.
+ */
+export function relativeChange(stat: Stat): string {
+  if (stat.change === null || !stat.previous) {
+    return "";
+  }
+
+  const rate = stat.change / stat.previous;
+
+  return `${signed(percent(rate), rate)} from last month`;
+}
+
+/** The change of a rate Stat in percentage points: "-0.8 pts from last month". */
+export function pointChange(stat: Stat): string {
+  if (stat.change === null) {
+    return "";
+  }
+
+  const points = stat.change * 100;
+
+  return `${signed(points.toFixed(1), points)} pts from last month`;
+}
+
+/**
+ * Whether a change is good news, bad news or neither. `higherIsBetter` is
+ * false for churn and revenue at risk.
+ */
+export function changeLook(stat: Stat, higherIsBetter: boolean = true): "up" | "down" | "flat" {
+  if (stat.change === null || stat.change === 0) {
+    return "flat";
+  }
+
+  return stat.change > 0 === higherIsBetter ? "up" : "down";
+}
+
+/** A movement kind as a word for a table. */
+export function kindName(kind: MovementKind): string {
+  switch (kind) {
+    case "new":
+      return "New";
+
+    case "expansion":
+      return "Expansion";
+
+    case "contraction":
+      return "Contraction";
+
+    case "churned":
+      return "Churned";
+
+    default:
+      return "Reactivation";
+  }
+}

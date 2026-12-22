@@ -1,0 +1,24 @@
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* The eight numbers at the top, in rows that wrap on a narrow screen. */
+  .saas-metrics-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: var(--space-4);
+  }
+
+  /* The movements chart beside the customers chart. */
+  .saas-metrics-panels {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: var(--space-8);
+    align-items: start;
+  }
+
+  @media (max-width: 60rem) {
+    .saas-metrics-panels {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

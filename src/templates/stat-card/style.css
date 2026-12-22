@@ -1,0 +1,34 @@
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* The card measures itself, so the number can be sized to it: a long
+     figure such as $1,323,647 gets a smaller size and still fits. */
+  .saas-metrics-stat {
+    container-type: inline-size;
+    min-width: 0;
+  }
+
+  .saas-metrics-stat-value {
+    margin: 0;
+    font-size: clamp(var(--text-lg), 11.5cqi, var(--text-3xl));
+    white-space: nowrap;
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .saas-metrics-stat-note {
+    margin: 0;
+    font-size: clamp(var(--text-xs), 6cqi, var(--text-sm));
+    white-space: nowrap;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .saas-metrics-stat-note.is-up {
+    color: var(--success-ink);
+  }
+
+  .saas-metrics-stat-note.is-down {
+    color: var(--danger-ink);
+  }
+}

@@ -1,0 +1,54 @@
+import type { ChartConfig } from "@elements/ui/chart";
+import { AreaChart } from "@elements/ui/chart-area";
+import { monthName } from "../../format";
+import { MrrMovements } from "../../models";
+
+const CONFIG: ChartConfig = {
+  mrr: { label: "MRR", color: "var(--chart-1)" },
+};
+
+/** One month of the chart, in whole units of the currency. */
+interface Point {
+  month: string;
+  mrr: number;
+}
+
+function points(months: MrrMovements[]): Point[] {
+  return months.map((each) => ({ month: monthName(each.month), mrr: each.endCents / 100 }));
+}
+
+function compact(currency: string): Intl.NumberFormat {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: (currency || "usd").toUpperCase(),
+    notation: "compact",
+  });
+}
+
+function whole(currency: string): Intl.NumberFormat {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: (currency || "usd").toUpperCase(),
+    maximumFractionDigits: 0,
+  });
+}
+
+/**
+ * MRR at the end of each month. `months` is what mrrByMonth() returns.
+ */
+<MrrChart (
+  months: MrrMovements[],
+  currency: string = "usd",
+)>
+  <AreaChart
+    class="saas-metrics-mrr-chart"
+    data={points(months)}
+    config={CONFIG}
+    x="month"
+    fill="gradient"
+    label="MRR at the end of each month"
+    valueAxis={{ tickFormatter: (value: number) => compact(currency).format(value) }}
+    tooltip={{ formatter: (value: unknown) => whole(currency).format(Number(value)) }}
+    style="height: 16rem"
+  />
+</MrrChart>
