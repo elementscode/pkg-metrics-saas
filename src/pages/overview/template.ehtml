@@ -1,4 +1,5 @@
 import "./style.css";
+import type { OverviewData } from "./index";
 import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
 import { Card, CardContent } from "@elements/ui/card";
@@ -16,11 +17,11 @@ import {
   pointChange,
   relativeChange,
 } from "../../format";
-import { MetricsViewData, MovementKind, Trials } from "../../models";
-import { CustomersChart } from "../customers-chart";
-import { MovementsChart } from "../movements-chart";
-import { MrrChart } from "../mrr-chart";
-import { StatCard } from "../stat-card";
+import { MovementKind, Trials } from "../../models";
+import { CustomersChart } from "../../templates/customers-chart";
+import { MovementsChart } from "../../templates/movements-chart";
+import { MrrChart } from "../../templates/mrr-chart";
+import { StatCard } from "../../templates/stat-card";
 
 function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
   switch (kind) {
@@ -35,32 +36,24 @@ function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
   }
 }
 
-/* The number on the trial conversion card. With no decided trial there is
-   no rate, and the note under it says why. */
+/* The number on the trial conversion card. With no trial that ended in the
+   month there is no rate, and the note under it says why. */
 function trialRate(rate: number | null): string {
   return rate === null ? "No rate yet" : percent(rate);
 }
 
-/* The line under the trial conversion number. The rate needs the startedAt
+/* The line under the trial conversion number. A trial counts in the month
+   its trial ended, as on the month page. The rate needs the startedAt
    billing stores, and no subscription has one when started is null: every
-   row was written before billing had the field. The rate counts only the
-   trials that are decided, so the note says how many those are, and says
-   so in words when every trial of the month is still running. */
+   row was written before billing had the field. The note says how many
+   trials the rate counts, and says so in words when none has ended yet. */
 function trialNote(trials: Trials, change: string): string {
   if (trials.started === null || trials.decided === null) {
     return "Needs a start date from billing";
   }
 
-  if (trials.started === 0) {
-    return "No trial started this month";
-  }
-
   if (trials.decided === 0) {
-    if (trials.started === 1) {
-      return "The 1 trial started this month is still running";
-    }
-
-    return `All ${trials.started} trials started this month are still running`;
+    return "No trial has ended this month";
   }
 
   const counted = `${trials.converted} of ${trials.decided} finished trials converted`;
@@ -74,7 +67,7 @@ function signedMoney(cents: number, currency: string): string {
 
 /* A click on a month of a chart opens that month's page. A month before
    the first subscription has no page, so a click on it does nothing. */
-function openMonth(data: MetricsViewData, month: string): void {
+function openMonth(data: OverviewData, month: string): void {
   if (data.firstMonth === null || month < data.firstMonth) {
     return;
   }
@@ -86,10 +79,10 @@ function openMonth(data: MetricsViewData, month: string): void {
  * The whole content of the metrics page: the headline numbers, MRR by
  * month, its movements, paying customers, this month's movements customer
  * by customer, the subscriptions that are past due and the trials that are
- * running. data is what metricsPage(req) returns.
+ * running. data is what the page's load function returns.
  */
-<MetricsView (
-  data: MetricsViewData,
+<Overview (
+  data: OverviewData,
 )>
   <div class="saas-metrics stack is-xl">
     <header class="stack is-xs">
@@ -253,4 +246,4 @@ function openMonth(data: MetricsViewData, month: string): void {
       </Table>
     </section>
   </div>
-</MetricsView>
+</Overview>

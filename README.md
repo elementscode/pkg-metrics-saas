@@ -4,7 +4,7 @@ The numbers of a subscription business, computed from the records of
 `@elements/billing`: monthly recurring revenue (MRR), the movements of MRR in
 each month, churn, net revenue retention, average revenue per customer,
 lifetime value, trials and revenue at risk. The package comes with two pages.
-The metrics page draws these numbers as stat cards, charts and tables. A
+The overview page draws these numbers as stat cards, charts and tables. A
 click on a month of a chart opens the month page, which shows what moved MRR
 in that month, customer by customer.
 
@@ -18,7 +18,9 @@ fraction: `0.05` is 5%.
 ## The app's edits
 
 The app depends on `@elements/billing` and on this package. The `configure`
-call goes in the app's `setup/packages.ts`. The route goes in `index.ts`.
+call goes in the app's `setup/packages.ts`. The two routes go in `index.ts`.
+The package has no router: the app routes each page, and "Pages and
+templates" below has the two files of an app page.
 
 ```ts setup/packages.ts
 import * as saasMetrics from "@elements/saas-metrics";
@@ -35,9 +37,11 @@ saasMetrics.configure(config.saasMetrics, {
 ```
 
 ```ts index.ts
-import { router as metricsRouter } from "@elements/saas-metrics/router";
+import metrics from "#app/pages/metrics";
+import metricsMonth from "#app/pages/metrics-month";
 
-app.route("/metrics/*", metricsRouter);
+app.route("/metrics", metrics);
+app.route("/metrics/months/:month", metricsMonth);
 ```
 
 ```jsoc config.jsoc
@@ -47,16 +51,13 @@ saasMetrics: {
 },
 ```
 
-An app that renders the pages in its own layout routes each page itself and
-leaves the router out. "Pages and templates" below has the two routes.
-
 ## configure
 
 ```ts
 function configure(opts?: SaasMetricsOptions, hooks?: SaasMetricsHooks): void;
 
 interface SaasMetricsOptions {
-  path?: string; // where the app mounts the router, "/metrics" by default
+  path?: string; // where the app routes the overview page, "/metrics" by default
   customerPath?: string; // where the app shows one billing customer, not set by default
 }
 
@@ -76,12 +77,12 @@ name on the month page is a link to `${customerPath}/${customerId}`, where
 the name is plain text.
 
 `authorize` is given a `SaasMetricsAction` and throws to refuse the current
-session. When the app passes no `authorize`, `metricsPage` and `monthPage`
-throw a `ForbiddenError`.
+session. When the app passes no `authorize`, the `load` function of each page
+throws a `ForbiddenError`.
 
 | Action | Allows | Functions that pass it |
 |---|---|---|
-| `SaasMetricsAction.Read` | Open the metrics page and the month page and read every number on them. | `metricsPage`, `monthPage` |
+| `SaasMetricsAction.Read` | Open the overview page and the month page and read every number on them. | The `load` function of each page: `overview`, `month` |
 
 The functions in the next two sections do not call `authorize`. They take
 plain arguments and return numbers, and the app decides who calls them.
@@ -129,9 +130,9 @@ today's.
 | `netRevenueRetention(month?: Month): number \| null` | `(start + expansion - contraction - churned) / start`: MRR at the end of the month from the customers who paid at the start, divided by MRR at the start. Null when MRR at the start is 0. |
 | `arpu(asOf?: Day): number` | MRR divided by the paying customers on the day, rounded to a cent. 0 with no paying customer. |
 | `ltv(asOf?: Day): number \| null` | `arpu(asOf)` divided by the average `customerChurnRate` of the six calendar months before the month of `asOf`. Null when that average is 0. |
-| `trials(month?: Month): Trials` | A subscription had a trial when its `trialEnd` is set. `started`: the trials whose `startedAt` is in the month. `decided`: the trials among them whose outcome is known today: the day of `trialEnd` has come, the trial converted, or the subscription ended. A trial that is still running is not decided. `converted`: the decided trials whose `trialEnd` has passed and that have a counted payment on or after the day of `trialEnd`, or the status `active`. `conversionRate`: `converted / decided`, so a running trial does not count as one that failed to convert. It is null when no trial of the month is decided yet. Example: 10 trials started, 4 converted, 3 ended without converting and 3 are still running, so the rate is 4 of 7, 57.1%. `active`: the subscriptions whose status is `trialing` now, each with the day `trialEnd` falls on and the price per month times the quantity. The first four are null when no subscription has a `startedAt`. |
+| `trials(month?: Month): Trials` | A subscription had a trial when its `trialEnd` is set. `started`: the trials whose `startedAt` is in the month. `decided`: the trials whose outcome became known in the month, up to today. A trial is decided on the day of `trialEnd`, or on the day the subscription ended when that came first, so a trial counts in the month its trial ended. A trial that is still running is decided in no month. `converted`: the decided trials that have a counted payment on or after the day of `trialEnd`, or the status `active`. `conversionRate`: `converted / decided`, so a running trial does not count as one that failed to convert. It is null when no trial was decided in the month. Example: 7 trials ended this month, 4 of them converted and 3 more are still running, so the rate is 4 of 7, 57.1%. `active`: the subscriptions whose status is `trialing` now, each with the day `trialEnd` falls on and the price per month times the quantity. The first four are null when no subscription has a `startedAt`. |
 | `failedPayments(asOf?: Day): FailedPayments` | The subscriptions whose status is `past_due` now, each with its MRR, and `atRiskCents`, the sum. |
-| `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. `trialConversionRate` follows the rule of `trials` for both months: the trials started in the month that are decided on `asOf`. Its `value` is null while every trial started in the month of `asOf` is still running, and the page then writes "No rate yet" with the count of running trials under it. |
+| `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. `trialConversionRate` follows the rule of `trials` for both months: the trials whose trial ended in the month, up to `asOf`. The month page counts the same trials. Its `value` is null while no trial has ended in the month of `asOf`, and the page then writes "No rate yet" with "No trial has ended this month" under it. |
 | `mrrCard(asOf?: Day): MrrCardData` | The `data` attribute of `<MrrCard>`. |
 | `loadHistory(): History` | Billing's records, read once, to pass to the functions of the next section. |
 | `today(): Day` | Today as a UTC day. |
@@ -166,10 +167,14 @@ addMonths(month: Month, count: number): Month;
 lastDayOf(month: Month): Day;
 ```
 
-`trialsDecidedOf` counts the trials whose outcome became known in the month:
-a trial is decided on the day of its `trialEnd`, or on the day the
-subscription ended when that came first. `trialsOf` counts by the month a
-trial started in, so the two give different numbers for one month.
+`trialsDecidedOf` is the one rule for the month a trial counts in. A trial
+counts in the month its trial ended: it is decided on the day of its
+`trialEnd`, or on the day the subscription ended when that came first.
+`trialsOf`, `overviewOf` and `monthDetailOf` all take `decided`, `converted`
+and the rate from `trialsDecidedOf`, so the overview page and the month page
+show the same trial conversion for a month. Example: a trial that started on
+May 20 and ended on June 3 with a payment is one of June's converted trials
+and is in none of May's numbers but `started`.
 
 `monthDetailOf` is the data of the month page: the month's `MrrMovements`,
 its `TrialsDecided`, its three rates, `previousMonth` and `nextMonth`. It is
@@ -186,28 +191,35 @@ nothing. `productName` comes from the `productName` of the subscription row.
 The types `Records`, `MetricSubscription`, `MetricPayment`, `MetricRefund`,
 `MrrMovements`, `CustomerMovement`, `PlanHeld`, `Trials`, `TrialsDecided`,
 `ActiveTrial`, `FailedPayments`, `PastDue`, `Stat`, `Overview`,
-`MrrCardData`, `MetricsViewData`, `MonthDetail` and `MonthViewData` are
-exported from `@elements/saas-metrics` and from
-`@elements/saas-metrics/models`.
+`MrrCardData` and `MonthDetail` are exported from `@elements/saas-metrics`
+and from `@elements/saas-metrics/models`. `OverviewData` and `MonthData` are
+exported from their pages, `@elements/saas-metrics/pages/overview` and
+`@elements/saas-metrics/pages/month`.
 
 ## Pages and templates
 
-Each page is one View template and one page function. The page function
-calls `authorize(SaasMetricsAction.Read)`, reads billing once and returns the
-View's `data` attribute.
+The package has no router and no `<html>` page. Each page is one folder under
+`src/pages` with two files. `index.ts` exports the page's data type and a
+default `load(req, res)` function, which calls `authorize`, reads billing
+once and returns the data. `template.ehtml` exports one template that takes
+the data in its `data` attribute and holds the content of the page.
 
-| Route | View import | Page function | Data type |
-|---|---|---|---|
-| `<path>/` | `@elements/saas-metrics/templates/metrics-view` (`MetricsView`) | `metricsPage(req)` | `MetricsViewData` |
-| `<path>/months/:month` | `@elements/saas-metrics/templates/month-view` (`MonthView`) | `monthPage(req)` | `MonthViewData` |
+| Page folder | Tag | Data type | Route in the app | What `load` checks |
+|---|---|---|---|---|
+| `overview` | `<Overview>` | `OverviewData` | `<path>` | `authorize(SaasMetricsAction.Read)` |
+| `month` | `<Month>` | `MonthData` | `<path>/months/:month` | `authorize(SaasMetricsAction.Read)`, then throws a `NotFoundError` when `req.params.month` is not a month that has a page |
 
-**The metrics page.** A click on a month of one of its three charts opens
-that month's page, and so does the link beside the heading of the movements
+Every data type has `title`, for the app's `<title>`: `"Metrics"` on the
+overview page and the month in words, such as `"August 2026"`, on the month
+page.
+
+**The overview page.** A click on a month of one of its three charts opens
+that month's page, and so does the link to the right of the heading of the movements
 table. A request with `?month=2026-08` is redirected to
 `<path>/months/2026-08`.
 
 **The month page.** `:month` is written `"2026-08"`. From top to bottom the
-page has a link back to the metrics page, the month in words with links to
+page has a link back to the overview page, the month in words with links to
 the month before and the month after, the movement of MRR as an equation
 (start of month, plus new, expansion and reactivation, minus contraction and
 churned, equals end of month) with the count of customers under each amount,
@@ -215,57 +227,48 @@ one table of customers for each movement that has customers, and a table of
 the month's trial conversion, customer churn, revenue churn and net revenue
 retention, each with a sentence that works the rate out with the month's
 numbers. The amounts of the equation are written with cents when one of them
-is not a whole unit of the currency. The current month has no link to a next
-month and ends today. `monthPage` throws `NotFoundError` (status 404) for
+has cents. The current month has no link to a next
+month and ends today. `load` throws `NotFoundError` (status 404) for
 text that is not a month, a month that has not begun, and a month before the
 first subscription.
 
-An app with its own layout leaves the router out, routes the two pages in its
-`index.ts`, calls the page function in its own route and renders the View in
-its own page:
+The two files of an app page:
 
-```ts index.ts
-import metrics from "#app/pages/metrics";
-import metricsMonth from "#app/pages/metrics/month";
-
-app.route("/metrics", metrics);
-app.route("/metrics/months/:month", metricsMonth);
-```
-
-```ts app/pages/metrics/month/index.ts
+```ts app/pages/metrics-month/index.ts
 import { Request, Response } from "@elements/app";
-import { monthPage } from "@elements/saas-metrics";
+import load from "@elements/saas-metrics/pages/month";
 import html from "./template";
 
 export default function route(req: Request, res: Response) {
-  return new html({ data: monthPage(req) });
+  return new html({
+    data: load(req, res),
+  });
 }
 ```
 
-```ehtml app/pages/metrics/month/template.ehtml
-import type { MonthViewData } from "@elements/saas-metrics/models";
-import { MonthView } from "@elements/saas-metrics/templates/month-view";
+```ehtml app/pages/metrics-month/template.ehtml
+import type { MonthData } from "@elements/saas-metrics/pages/month";
+import { Month } from "@elements/saas-metrics/pages/month/template";
 import { SiteLayout } from "#app/shared/templates/site-layout";
 
 <html lang="en" (
-  data: MonthViewData,
+  data: MonthData,
 )>
   <head>
-    <title>Metrics for one month</title>
+    <title>{data.title}</title>
   </head>
   <body>
     <SiteLayout>
-      <MonthView {data} />
+      <Month {data} />
     </SiteLayout>
   </body>
 </html>
 ```
 
-The metrics page is composed the same way, with `metricsPage(req)` and
-`<MetricsView {data} />`. The page's stylesheet imports `@elements/ui`, as
-the app's other pages do.
+The overview page is composed the same way, with
+`@elements/saas-metrics/pages/overview` and `<Overview {data} />`.
 
-`<MetricsView>` is built from smaller templates. An app places one on its own
+`<Overview>` is built from smaller templates. An app places one on its own
 page and passes the result of the function named in the table:
 
 | Template | Import | Attributes |
@@ -277,7 +280,7 @@ page and passes the result of the function named in the table:
 | `<StatCard>` | `@elements/saas-metrics/templates/stat-card` | `label`, `value`, `note?`, `look?` (`"up"`, `"down"` or `"flat"`) |
 
 `onMonth: (month: string) => unknown` is called with the month, `"2026-08"`,
-when a person clicks it in the chart. `<MetricsView>` passes a function that
+when a person clicks it in the chart. `<Overview>` passes a function that
 opens the month page.
 
 ## The fields billing stores, and rows without them
@@ -290,7 +293,7 @@ again. `MetricSubscription` has the four as optional fields.
 
 | Field | When the field is set | When the field is null or left out |
 |---|---|---|
-| `startedAt` | The month a trial started in. | The subscription is in no month's `started`, `decided` or `converted`. When no subscription has a `startedAt`, the four trial numbers are null and the page writes "Needs a start date from billing" on the trial conversion card. |
+| `startedAt` | The month a trial started in, for `started`. | The subscription is in no month's `started`. When no subscription has a `startedAt`, the four trial numbers are null and the page writes "Needs a start date from billing" on the trial conversion card. |
 | `trialEnd` | The subscription had a trial, and the trial converted as `trials` says above. | Null: the subscription had no trial. Left out of a `MetricSubscription`: the subscription had a trial when its `startedAt` day is before the day of its first counted payment or it never paid, converted when it has a counted payment, and is decided when it converted or ended. A row from billing always has the field. |
 | `quantity` | The quantity from the latest run of payments with the same amount on. | Each payment's quantity is its amount before tax divided by the price, rounded. A row from billing always has a quantity, 1 by default. |
 | `endedAt` | The day the subscription churned. | The day of `canceledAt`, as "How MRR is computed for a past day" says. A subscription canceled at the end of its period is then counted as churned on the day of the request. |

@@ -1,3 +1,0 @@
-/* The package's own page loads the design system. An app that renders the
-   View inside its own page loads it from its own page.css instead. */
-@import "@elements/ui";

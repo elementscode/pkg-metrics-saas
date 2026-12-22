@@ -5,7 +5,7 @@ import { SaasMetricsAction } from "./models";
  * Plain values from the app's config.jsoc, passed as `config.saasMetrics`.
  */
 export interface SaasMetricsOptions {
-  /** The path the app mounts `router` at. */
+  /** The path the app routes the overview page at. Links in the pages start with it. */
   path?: string;
 
   /**
@@ -20,7 +20,7 @@ export interface SaasMetricsOptions {
 export interface SaasMetricsHooks {
   /**
    * Decides whether the current session may take an action. It is given
-   * the action and throws to refuse. metricsPage calls it first with
+   * the action and throws to refuse. Each page's load calls it first with
    * `SaasMetricsAction.Read`. With no `authorize` passed, it refuses.
    */
   authorize?: (action: SaasMetricsAction) => unknown;

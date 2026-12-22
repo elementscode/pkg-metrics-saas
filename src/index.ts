@@ -23,7 +23,6 @@ export {
   trialsDecidedOf,
   trialsOf,
 } from "./metrics";
-export { metricsPage, monthPage } from "./pages";
 export {
   arpu,
   customerChurnRate,

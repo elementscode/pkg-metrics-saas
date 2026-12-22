@@ -163,20 +163,26 @@ export interface ActiveTrial {
 }
 
 /**
- * The trials of a month. started, decided, converted and conversionRate are
- * null when no subscription has a startedAt, because a trial cannot be put
- * in a month without one.
+ * The trials of a month. A trial counts toward decided, converted and
+ * conversionRate in the month its trial ended, which is the rule of
+ * TrialsDecided. started, decided, converted and conversionRate are null
+ * when no subscription has a startedAt, because a trial cannot be told from
+ * a subscription that never had one without it.
  */
 export interface Trials {
   month: Month;
 
-  /** Trials that began in the month. */
+  /**
+   * Trials that began in the month. It is a count of its own: the rate does
+   * not divide by it, because a trial that began in the month can end in
+   * the next one.
+   */
   started: number | null;
 
   /**
-   * Of those, the trials whose outcome is known on the "as of" day: the day
-   * the trial ends has come, the trial converted, or the subscription
-   * ended. started minus decided is the trials still running.
+   * The trials whose outcome became known in the month, up to the "as of"
+   * day: the day the trial ends is in the month, or the subscription ended
+   * in the month before its trial did.
    */
   decided: number | null;
 
@@ -189,7 +195,7 @@ export interface Trials {
 
   /**
    * converted divided by decided, 0.25 for 25%. A running trial is not in
-   * it. Null when no trial of the month is decided yet.
+   * it. Null when no trial was decided in the month.
    */
   conversionRate: number | null;
 
@@ -200,7 +206,8 @@ export interface Trials {
 /**
  * The trials whose outcome became known in a month. A trial is decided on
  * the day its trial ends, or on the day the subscription ended when that
- * came first.
+ * came first. The overview page and the month page both count a trial this
+ * way, so the two show the same rate for a month.
  */
 export interface TrialsDecided {
   month: Month;
@@ -299,37 +306,4 @@ export interface Overview {
 export interface MrrCardData {
   currency: string;
   mrr: Stat;
-}
-
-/** The attributes of MetricsView, as metricsPage(req) returns them. */
-export interface MetricsViewData {
-  /** Where the app mounted the router. */
-  path: string;
-
-  /**
-   * The month of the first subscription, or null with no subscription. A
-   * month from this one on has a month page.
-   */
-  firstMonth: Month | null;
-  overview: Overview;
-
-  /** The last twelve months, the oldest first. */
-  months: MrrMovements[];
-
-  /** The movements of the month of the "as of" day. */
-  movements: MrrMovements;
-  trials: Trials;
-  failed: FailedPayments;
-}
-
-/** The attributes of MonthView, as monthPage(req) returns them. */
-export interface MonthViewData extends MonthDetail {
-  /** Where the app mounted the router. */
-  path: string;
-
-  /**
-   * The customerPath option. A customer's name links to
-   * `${customerPath}/${customerId}`, and is plain text when this is "".
-   */
-  customerPath: string;
 }

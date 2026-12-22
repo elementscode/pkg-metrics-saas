@@ -671,112 +671,11 @@ function convertedBy(timeline: Timeline, asOf: Day): boolean {
   return timeline.status === "active";
 }
 
-/* True when a trial is decided by a day: it converted, the day its trial
-   ends has come, or the subscription ended before that. A trial that is
-   not decided is still running, and nobody knows yet how it turns out. */
-function decidedBy(timeline: Timeline, asOf: Day): boolean {
-  if (convertedBy(timeline, asOf)) {
-    return true;
-  }
-
-  if (timeline.trialEndsOn && timeline.trialEndsOn <= asOf) {
-    return true;
-  }
-
-  return timeline.end !== null && timeline.end <= asOf;
-}
-
-/**
- * The trials of a month, from the startedAt and trialEnd billing stores.
- *
- * - A subscription had a trial when its trialEnd is set.
- * - started: the trials whose startedAt is in the month, up to asOf.
- * - decided: of those, the trials whose outcome is known on asOf. A trial
- *   is decided when the day of its trialEnd is on or before asOf, when it
- *   has converted, or when the subscription ended on or before asOf. A
- *   trial that is still running is not decided.
- * - converted: of the decided trials, the ones that ended by asOf and
- *   either have a counted payment from the day of trialEnd to asOf, or have
- *   the status active. The status is the one the subscription has now.
- * - conversionRate: converted divided by decided. A running trial is in
- *   neither number, so it does not count as a trial that failed to
- *   convert. The rate is null when no trial of the month is decided yet,
- *   which includes a month in which none started.
- * - active: the subscriptions whose status is trialing now, each with the
- *   day its trialEnd falls on, or its currentPeriodEnd with no trialEnd,
- *   the soonest first.
- *
- * A subscription whose row was given no trialEnd field at all had a trial
- * when its startedAt day is before the day of its first counted payment or
- * it has never paid, converted when that payment is on or before asOf, and
- * is decided when it converted or ended.
- *
- * A subscription with no startedAt is in no month. started, decided,
- * converted and conversionRate are null when no subscription has a
- * startedAt.
- */
-export function trialsOf(history: History, month: Month, asOf: Day): Trials {
-  const active: ActiveTrial[] = [];
-  let started = 0;
-  let decided = 0;
-  let converted = 0;
-
-  for (const timeline of history.timelines) {
-    if (timeline.status === "trialing") {
-      const person = history.people.get(timeline.customerId);
-
-      active.push({
-        subscriptionId: timeline.id,
-        customerId: timeline.customerId,
-        customerName: person?.name ?? "",
-        customerEmail: person?.email ?? "",
-        endsOn: timeline.trialEndsOn ?? timeline.periodEndsOn,
-        monthlyCents: timeline.priceCents,
-      });
-    }
-
-    if (!timeline.startedOn || monthOf(timeline.startedOn) !== month || timeline.startedOn > asOf) {
-      continue;
-    }
-
-    if (!hadTrial(timeline)) {
-      continue;
-    }
-
-    started += 1;
-
-    if (decidedBy(timeline, asOf)) {
-      decided += 1;
-    }
-
-    if (convertedBy(timeline, asOf)) {
-      converted += 1;
-    }
-  }
-
-  active.sort(
-    (a, b) => (a.endsOn ?? "9999").localeCompare(b.endsOn ?? "9999") || a.subscriptionId.localeCompare(b.subscriptionId),
-  );
-
-  if (!history.hasStartDates) {
-    return { month, started: null, decided: null, converted: null, conversionRate: null, active };
-  }
-
-  return {
-    month,
-    started,
-    decided,
-    converted,
-    conversionRate: decided === 0 ? null : converted / decided,
-    active,
-  };
-}
-
 /* The day a trial's outcome became known, or null when the subscription
    had no trial or its trial is not decided by a day: the day its trial
    ends, or the day the subscription ended when that came first. A row
    that was given no trialEnd is decided on the day of its first payment,
-   or on the day it ended without one. */
+   which is the day it converted, or on the day it ended without one. */
 function decidedOn(timeline: Timeline, asOf: Day): Day | null {
   if (!hadTrial(timeline)) {
     return null;
@@ -798,18 +697,36 @@ function decidedOn(timeline: Timeline, asOf: Day): Day | null {
 }
 
 /**
- * The trials whose outcome became known in a month, up to asOf. A trial is
- * decided on the day of its trialEnd, or on the day the subscription ended
- * when that came first. It converted when convertedBy says so on asOf: a
- * counted payment from the day of trialEnd on, or the status active. The
- * rate is converted divided by decided, and null when none was decided.
+ * The trials whose outcome became known in a month, up to asOf. This is the
+ * one rule for which month a trial counts in, and trialsOf, overviewOf and
+ * monthDetailOf all use it: a trial counts in the month its trial ended.
  *
- * This counts by the month a trial ended in. trialsOf counts by the month a
- * trial started in, so the two give different numbers for one month.
+ * - A subscription had a trial when its trialEnd is set.
+ * - A trial is decided on the day of its trialEnd, or on the day the
+ *   subscription ended when that came first. A trial that is still running
+ *   on asOf is decided in no month.
+ * - It converted when it ended by asOf and either has a counted payment
+ *   from the day of trialEnd to asOf, or has the status active. The status
+ *   is the one the subscription has now.
+ * - conversionRate is converted divided by decided, and null when no trial
+ *   was decided in the month.
+ *
+ * A subscription whose row was given no trialEnd field at all had a trial
+ * when its startedAt day is before the day of its first counted payment or
+ * it has never paid. It is decided on the day of that payment, which is the
+ * day it converted, or on the day it ended without one.
+ *
+ * When no subscription has a startedAt, no trial can be told from a
+ * subscription that never had one, so decided and converted are 0 and the
+ * rate is null.
  */
 export function trialsDecidedOf(history: History, month: Month, asOf: Day): TrialsDecided {
   let decided = 0;
   let converted = 0;
+
+  if (!history.hasStartDates) {
+    return { month, decided, converted, conversionRate: null };
+  }
 
   for (const timeline of history.timelines) {
     const day = decidedOn(timeline, asOf);
@@ -826,6 +743,72 @@ export function trialsDecidedOf(history: History, month: Month, asOf: Day): Tria
   }
 
   return { month, decided, converted, conversionRate: decided === 0 ? null : converted / decided };
+}
+
+/**
+ * The trials of a month: the ones that started in it, the ones decided in
+ * it, and the ones running now.
+ *
+ * - started: the trials whose startedAt is in the month, up to asOf. It is
+ *   a count of its own and is not what the rate divides by.
+ * - decided, converted and conversionRate: what trialsDecidedOf returns for
+ *   the month. A trial counts in the month its trial ended, so a trial that
+ *   started in May and ended in June is in June's rate. A running trial is
+ *   in neither number, so it does not count as a trial that failed to
+ *   convert.
+ * - active: the subscriptions whose status is trialing now, each with the
+ *   day its trialEnd falls on, or its currentPeriodEnd with no trialEnd,
+ *   the soonest first.
+ *
+ * A subscription with no startedAt is in no month's started. started,
+ * decided, converted and conversionRate are null when no subscription has a
+ * startedAt.
+ */
+export function trialsOf(history: History, month: Month, asOf: Day): Trials {
+  const active: ActiveTrial[] = [];
+  let started = 0;
+
+  for (const timeline of history.timelines) {
+    if (timeline.status === "trialing") {
+      const person = history.people.get(timeline.customerId);
+
+      active.push({
+        subscriptionId: timeline.id,
+        customerId: timeline.customerId,
+        customerName: person?.name ?? "",
+        customerEmail: person?.email ?? "",
+        endsOn: timeline.trialEndsOn ?? timeline.periodEndsOn,
+        monthlyCents: timeline.priceCents,
+      });
+    }
+
+    if (!timeline.startedOn || monthOf(timeline.startedOn) !== month || timeline.startedOn > asOf) {
+      continue;
+    }
+
+    if (hadTrial(timeline)) {
+      started += 1;
+    }
+  }
+
+  active.sort(
+    (a, b) => (a.endsOn ?? "9999").localeCompare(b.endsOn ?? "9999") || a.subscriptionId.localeCompare(b.subscriptionId),
+  );
+
+  if (!history.hasStartDates) {
+    return { month, started: null, decided: null, converted: null, conversionRate: null, active };
+  }
+
+  const ended = trialsDecidedOf(history, month, asOf);
+
+  return {
+    month,
+    started,
+    decided: ended.decided,
+    converted: ended.converted,
+    conversionRate: ended.conversionRate,
+    active,
+  };
 }
 
 /** The month of the first subscription, or null with no subscription. */
@@ -923,9 +906,10 @@ function stat(value: number | null, previous: number | null): Stat {
  * asOf and compared with the last day of the month before. Net revenue
  * retention, customer churn and revenue churn are the month of asOf so
  * far, compared with the whole month before. Trial conversion is the
- * trials started in the month of asOf that are decided on asOf, compared
- * with the trials started in the month before that are decided on asOf.
- * It is null for a month whose trials are all still running. Revenue at
+ * trials whose trial ended in the month of asOf, up to asOf, compared with
+ * the trials whose trial ended in the month before: the rule of
+ * trialsDecidedOf, which the month page uses too. It is null for a month
+ * in which no trial has ended. Revenue at
  * risk has no earlier number, because billing keeps no past statuses.
  */
 export function overviewOf(history: History, asOf: Day): Overview {

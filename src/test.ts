@@ -1,11 +1,15 @@
-import { Request, test, equal } from "@elements/app";
+import { Request, Response, test, equal } from "@elements/app";
 import { recordPayment, upsertCustomer, upsertPrice, upsertProduct, upsertSubscription } from "@elements/billing";
 import { configure } from "./configure";
 import { SaasMetricsAction } from "./models";
-import { metricsPage, monthPage } from "./pages";
-import MetricsPage from "./pages/metrics/template";
-import MonthPage from "./pages/month/template";
+import loadMonth from "./pages/month";
+import { Month as MonthPage } from "./pages/month/template";
+import loadOverview from "./pages/overview";
+import { Overview as OverviewPage } from "./pages/overview/template";
 import { arpu, mrr, mrrCard, mrrMovements, overview, trials } from "./services";
+
+/* A page's load function is given a response. The pages do not use it. */
+const RES = {} as Response;
 
 /**
  * Writes one customer to billing with a $250 a month subscription that
@@ -45,13 +49,13 @@ async function paying(name: string, day: string, status: string = "active"): Pro
 /* The tests are nested in one block so they run one after another: they
    share the hooks that configure() sets. */
 test("saas-metrics", () => {
-  test("metricsPage refuses when the app passed no authorize hook", () => {
+  test("the overview page's load refuses when the app passed no authorize hook", () => {
     configure();
 
     let message = "";
 
     try {
-      metricsPage({} as Request);
+      loadOverview({} as Request, RES);
     } catch (error) {
       message = (error as Error).message;
     }
@@ -59,7 +63,7 @@ test("saas-metrics", () => {
     equal(message.includes("pass an authorize function"), true);
   });
 
-  test("metricsPage passes SaasMetricsAction.Read and stops when the hook throws", () => {
+  test("the overview page's load passes SaasMetricsAction.Read and stops when the hook throws", () => {
     const asked: SaasMetricsAction[] = [];
 
     configure({}, {
@@ -73,7 +77,7 @@ test("saas-metrics", () => {
     let message = "";
 
     try {
-      metricsPage({} as Request);
+      loadOverview({} as Request, RES);
     } catch (error) {
       message = (error as Error).message;
     }
@@ -144,7 +148,7 @@ test("saas-metrics", () => {
     equal(march.conversionRate, 1);
   });
 
-  test("the trial conversion card says in words that a month's only trial is still running", async () => {
+  test("the trial conversion card says in words that no trial has ended in the month", async () => {
     const product = upsertProduct({ name: "Team plan", kind: "recurring" });
     const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: "month" });
     const customer = upsertCustomer({ name: "fourth", email: "fourth@example.test" });
@@ -160,33 +164,33 @@ test("saas-metrics", () => {
 
     configure({}, { authorize: () => {} });
 
-    const data = metricsPage({} as Request);
+    const data = loadOverview({} as Request, RES);
 
     equal(data.trials.started, 1);
     equal(data.trials.decided, 0);
     equal(data.trials.conversionRate, null);
     equal(data.overview.trialConversionRate.value, null);
 
-    const page = new MetricsPage({ data }).toHtml();
+    const page = new OverviewPage({ data }).toHtml();
 
     equal(page.includes("No rate yet"), true);
-    equal(page.includes("The 1 trial started this month is still running"), true);
+    equal(page.includes("No trial has ended this month"), true);
   });
 
-  test("the metrics page renders the numbers of metricsPage", async () => {
+  test("the overview page renders the numbers of its load", async () => {
     await paying("first", "2025-11-03");
     await paying("second", "2025-12-10", "past_due");
 
     configure({ path: "/numbers" }, { authorize: () => {} });
 
-    const data = metricsPage({} as Request);
+    const data = loadOverview({} as Request, RES);
 
     equal(data.path, "/numbers");
     equal(data.overview.mrr.value, 50000);
     equal(data.months.length, 12);
     equal(data.failed.atRiskCents, 25000);
 
-    const page = new MetricsPage({ data }).toHtml();
+    const page = new OverviewPage({ data }).toHtml();
 
     equal(page.includes("<h1>Metrics</h1>"), true);
     equal(page.includes("$500"), true);
@@ -196,7 +200,7 @@ test("saas-metrics", () => {
     equal(page.includes("MRR by month"), true);
   });
 
-  test("monthPage asks for SaasMetricsAction.Read before it reads the month", () => {
+  test("the month page's load asks for SaasMetricsAction.Read before it reads the month", () => {
     const asked: SaasMetricsAction[] = [];
 
     configure({}, {
@@ -210,7 +214,7 @@ test("saas-metrics", () => {
     let message = "";
 
     try {
-      monthPage({ params: { month: "not a month" } } as unknown as Request);
+      loadMonth({ params: { month: "not a month" } } as unknown as Request, RES);
     } catch (error) {
       message = (error as Error).message;
     }
@@ -219,7 +223,7 @@ test("saas-metrics", () => {
     equal(asked, [SaasMetricsAction.Read]);
   });
 
-  test("monthPage is not found for a month that has no page", async () => {
+  test("the month page's load is not found for a month that has no page", async () => {
     await paying("first", "2025-11-03");
 
     configure({}, { authorize: () => {} });
@@ -232,7 +236,7 @@ test("saas-metrics", () => {
       let name = "";
 
       try {
-        monthPage({ params: { month } } as unknown as Request);
+        loadMonth({ params: { month } } as unknown as Request, RES);
       } catch (error) {
         name = (error as Error).name;
       }
@@ -241,7 +245,7 @@ test("saas-metrics", () => {
     }
 
     // The month of the first payment has a page, and nothing comes before it.
-    const first = monthPage({ params: { month: "2025-11" } } as unknown as Request);
+    const first = loadMonth({ params: { month: "2025-11" } } as unknown as Request, RES);
 
     equal(first.previousMonth, null);
     equal(first.nextMonth, "2025-12");
@@ -285,7 +289,7 @@ test("saas-metrics", () => {
 
     configure({ path: "/numbers", customerPath: "/people" }, { authorize: () => {} });
 
-    const data = monthPage({ params: { month: "2026-03" } } as unknown as Request);
+    const data = loadMonth({ params: { month: "2026-03" } } as unknown as Request, RES);
     const m = data.movements;
 
     equal(data.month, "2026-03");
@@ -317,13 +321,13 @@ test("saas-metrics", () => {
     // With no customerPath the name is plain text.
     configure({ path: "/numbers" }, { authorize: () => {} });
 
-    const plain = new MonthPage({ data: monthPage({ params: { month: "2026-03" } } as unknown as Request) }).toHtml();
+    const plain = new MonthPage({ data: loadMonth({ params: { month: "2026-03" } } as unknown as Request, RES) }).toHtml();
 
     equal(plain.includes("/people/"), false);
     equal(plain.includes("third"), true);
   });
 
-  test("metricsPage sends a request with ?month= on to that month's page", () => {
+  test("the overview page's load sends a request with ?month= on to that month's page", () => {
     configure({ path: "/numbers" }, { authorize: () => {} });
 
     // A test has no browser to send anywhere, so redirect throws and its
@@ -331,7 +335,7 @@ test("saas-metrics", () => {
     let message = "";
 
     try {
-      metricsPage({ query: { month: "2026-08" } } as unknown as Request);
+      loadOverview({ query: { month: "2026-08" } } as unknown as Request, RES);
     } catch (error) {
       message = (error as Error).message;
     }
