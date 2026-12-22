@@ -18,9 +18,18 @@ export type Month = string;
  * listSubscriptions() fits. amountCents and interval are those of the
  * subscription's price.
  *
- * startedAt is the time the subscription began, its trial included. Billing
- * does not export it yet, so it is optional, and the trial numbers that
- * need it are null without it.
+ * startedAt, trialEnd, quantity and endedAt are the four fields billing
+ * stores since its second migration. Each one is used when it is set, and
+ * the metric falls back to what the payments say when it is not:
+ *
+ * - startedAt is when the subscription began, its trial included. A row
+ *   with none is in no month's trial numbers.
+ * - trialEnd is when the trial ends or ended. Null says the subscription
+ *   has no trial. Left out, a trial is told from the first payment.
+ * - quantity is how many of the price the subscription is for now. Null or
+ *   left out, the quantity is told from each payment's amount.
+ * - endedAt is when the subscription stopped. Null or left out, a
+ *   subscription that is no longer paid stopped on the day of canceledAt.
  */
 export interface MetricSubscription {
   id: string;
@@ -34,6 +43,9 @@ export interface MetricSubscription {
   customerName?: string;
   customerEmail?: string;
   startedAt?: Date | null;
+  trialEnd?: Date | null;
+  quantity?: number | null;
+  endedAt?: Date | null;
 }
 
 /** The fields of a billing payment the metrics read. */
@@ -108,7 +120,11 @@ export interface MrrMovements {
   customers: CustomerMovement[];
 }
 
-/** A trial that is running, with the day it ends. endsOn is null when billing has no period end. */
+/**
+ * A trial that is running, with the day it ends: the day of trialEnd, or of
+ * currentPeriodEnd when the subscription has no trialEnd. endsOn is null
+ * when billing has neither.
+ */
 export interface ActiveTrial {
   subscriptionId: string;
   customerId: string;
@@ -116,14 +132,17 @@ export interface ActiveTrial {
   customerEmail: string;
   endsOn: Day | null;
 
-  /** What the subscription adds to MRR when it converts at quantity one. */
+  /**
+   * What the subscription adds to MRR when it converts: the price per month
+   * times its quantity, or times one when it has no quantity.
+   */
   monthlyCents: number;
 }
 
 /**
  * The trials of a month. started, converted and conversionRate are null when
- * no subscription has a startedAt, because a trial cannot be told from a
- * subscription that paid on its first day without it.
+ * no subscription has a startedAt, because a trial cannot be put in a month
+ * without one.
  */
 export interface Trials {
   month: Month;
@@ -131,7 +150,10 @@ export interface Trials {
   /** Trials that began in the month. */
   started: number | null;
 
-  /** Of those, the trials that have paid by the "as of" day. */
+  /**
+   * Of those, the trials that converted by the "as of" day: a payment on or
+   * after the day the trial ended, or a status of active after that day.
+   */
   converted: number | null;
 
   /** converted divided by started, 0.25 for 25%. Null when started is 0. */

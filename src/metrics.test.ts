@@ -345,6 +345,150 @@ test("without a start date the trial counts are null and the running trials are 
   equal(april.active.map((each) => each.customerId), ["G"]);
 });
 
+test("trials are counted from the stored startedAt and trialEnd", () => {
+  /*
+   * Seven subscriptions that began in April, each with a trialEnd field.
+   *
+   * T1  trial to Apr 15, pays Apr 15: converted.
+   * T2  trial to Apr 16, canceled, never paid: not converted.
+   * T3  trial to Apr 17, active, no payment yet: converted by its status.
+   * T4  no trial (trialEnd null), first pays Apr 10: not a trial, though
+   *     it paid after it started.
+   * T5  trial to Apr 19, its only payment refunded in full, canceled: not
+   *     converted.
+   * T6  trial to Apr 20, paid a fee on Apr 6 inside the trial, past due
+   *     after it: a trial, and not converted.
+   * T7  trial to Jul 1, trialing, quantity 2: started, still running.
+   */
+  const refunded = payment("t5", "2026-04-19");
+
+  const stored = historyOf({
+    subscriptions: [
+      subscription("t1", "T1", { startedAt: at("2026-04-01"), trialEnd: at("2026-04-15") }),
+      subscription("t2", "T2", {
+        status: "canceled",
+        canceledAt: at("2026-04-10"),
+        startedAt: at("2026-04-02"),
+        trialEnd: at("2026-04-16"),
+      }),
+      subscription("t3", "T3", { startedAt: at("2026-04-03"), trialEnd: at("2026-04-17") }),
+      subscription("t4", "T4", { startedAt: at("2026-04-04"), trialEnd: null }),
+      subscription("t5", "T5", {
+        status: "canceled",
+        canceledAt: at("2026-04-21"),
+        startedAt: at("2026-04-05"),
+        trialEnd: at("2026-04-19"),
+      }),
+      subscription("t6", "T6", { status: "past_due", startedAt: at("2026-04-06"), trialEnd: at("2026-04-20") }),
+      subscription("t7", "T7", {
+        status: "trialing",
+        startedAt: at("2026-04-07"),
+        trialEnd: at("2026-07-01"),
+        currentPeriodEnd: at("2026-07-02"),
+        quantity: 2,
+      }),
+    ],
+    payments: [
+      payment("t1", "2026-04-15"),
+      payment("t4", "2026-04-10"),
+      refunded,
+      payment("t6", "2026-04-06", 2000),
+    ],
+    refunds: [{ paymentId: refunded.id, amountCents: 10000 }],
+  });
+
+  // Six trials started: every one but T4. T1 and T3 converted.
+  const april = trialsOf(stored, "2026-04", "2026-06-30");
+
+  equal(april.started, 6);
+  equal(april.converted, 2);
+  equal(april.conversionRate, 2 / 6);
+
+  // On Apr 16 only T1's trial has ended and been paid. T3's ends Apr 17.
+  equal(trialsOf(stored, "2026-04", "2026-04-16").converted, 1);
+
+  // On Apr 5 four trials have started and none has ended.
+  equal(trialsOf(stored, "2026-04", "2026-04-05").started, 4);
+  equal(trialsOf(stored, "2026-04", "2026-04-05").converted, 0);
+
+  // The running trial ends on the day of its trialEnd and would add two
+  // times the price.
+  equal(april.active.map((each) => [each.customerId, each.endsOn, each.monthlyCents]), [["T7", "2026-07-01", 20000]]);
+});
+
+test("a stored quantity of 2 is expansion in the month the payments changed", () => {
+  // Q pays 10000 on Jan 5 and Feb 5, then 14000 on Mar 5: a second seat
+  // charged for part of a period. Billing stores quantity 2.
+  const payments = [
+    payment("q", "2026-01-05"),
+    payment("q", "2026-02-05"),
+    payment("q", "2026-03-05", 14000),
+  ];
+
+  const stored = historyOf({ subscriptions: [subscription("q", "Q", { quantity: 2 })], payments, refunds: [] });
+
+  equal(mrrOf(stored, "2026-02-28"), 10000);
+  equal(mrrOf(stored, "2026-03-31"), 20000);
+
+  const march = mrrMovementsOf(stored, "2026-03");
+
+  equal(march.expansionCents, 10000);
+  equal(march.customers.map((each) => [each.customerId, each.kind, each.changeCents]), [["Q", "expansion", 10000]]);
+
+  // With no stored quantity the 14000 payment is 1.4 times the price,
+  // which rounds to quantity 1, and nothing moves.
+  const derived = historyOf({ subscriptions: [subscription("q", "Q")], payments, refunds: [] });
+
+  equal(mrrOf(derived, "2026-03-31"), 10000);
+  equal(mrrMovementsOf(derived, "2026-03").expansionCents, 0);
+
+  // R has paid 14000 every month for two seats at a lower rate. Its
+  // quantity is the stored 2 from its first payment, with no movement after.
+  const steady = historyOf({
+    subscriptions: [subscription("r", "R", { quantity: 2 })],
+    payments: [payment("r", "2026-01-05", 14000), payment("r", "2026-02-05", 14000)],
+    refunds: [],
+  });
+
+  equal(mrrOf(steady, "2026-01-31"), 20000);
+  equal(mrrMovementsOf(steady, "2026-02").expansionCents, 0);
+});
+
+test("a subscription canceled at the end of its period churns in the month of endedAt", () => {
+  // S pays Oct 15 and Nov 15, asks to cancel on Nov 20, and ends Dec 15.
+  const payments = [payment("s", "2026-10-15"), payment("s", "2026-11-15")];
+  const asked = { canceledAt: at("2026-11-20"), currentPeriodEnd: at("2026-12-15") };
+
+  const ended = historyOf({
+    subscriptions: [subscription("s", "S", { ...asked, status: "canceled", endedAt: at("2026-12-15") })],
+    payments,
+    refunds: [],
+  });
+
+  equal(mrrOf(ended, "2026-11-30"), 10000);
+  equal(mrrOf(ended, "2026-12-14"), 10000);
+  equal(mrrOf(ended, "2026-12-15"), 0);
+  equal(mrrMovementsOf(ended, "2026-11").churnedCents, 0);
+  equal(mrrMovementsOf(ended, "2026-12").churnedCents, 10000);
+  equal(mrrMovementsOf(ended, "2026-12").churnedCustomers, 1);
+  equal(customerChurnRateOf(ended, "2026-12"), 1);
+
+  // Before it ends it is still active and still counts.
+  const waiting = historyOf({ subscriptions: [subscription("s", "S", asked)], payments, refunds: [] });
+
+  equal(mrrOf(waiting, "2026-12-31"), 10000);
+
+  // A row with no endedAt churns on the day of canceledAt, as before.
+  const old = historyOf({
+    subscriptions: [subscription("s", "S", { ...asked, status: "canceled", endedAt: null })],
+    payments,
+    refunds: [],
+  });
+
+  equal(mrrMovementsOf(old, "2026-11").churnedCents, 10000);
+  equal(mrrMovementsOf(old, "2026-12").churnedCents, 0);
+});
+
 test("revenue at risk is the MRR of the past due subscriptions", () => {
   const failed = failedPaymentsOf(history, "2026-06-30");
 

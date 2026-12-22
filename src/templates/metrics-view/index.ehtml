@@ -33,8 +33,9 @@ function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
   }
 }
 
-/* The line under the trial conversion number. Billing has no start date
-   for a subscription yet, and the rate cannot be computed without one. */
+/* The line under the trial conversion number. The rate needs the startedAt
+   billing stores, and no subscription has one when started is null: every
+   row was written before billing had the field. */
 function trialNote(trials: Trials, change: string): string {
   if (trials.started === null) {
     return "Needs a start date from billing";

@@ -75,24 +75,30 @@ plain arguments and return numbers, and the app decides who calls them.
 
 ## How MRR is computed for a past day
 
-Billing stores the status a subscription has now and every payment the
-subscription made. The package computes the MRR of a past day from the
-payments:
+Billing stores the state a subscription has now and every payment the
+subscription made. The package uses a field billing stores when the field is
+set, and computes the MRR of a past day from the payments:
 
 - A payment counts when the payment has a `subscriptionId`, `grossCents` is
   more than `taxCents`, and the refunds of the payment add up to less than
   `grossCents`.
 - A subscription starts to count on the day of its first counted payment. A
   trial that has not paid counts nothing.
-- The quantity from a payment on is `(grossCents - taxCents) / price`,
-  rounded, and at least 1.
+- The quantity is billing's `quantity`. Billing stores the quantity a
+  subscription has now and not the day the quantity changed, so the stored
+  quantity counts from the first payment of the latest run of payments with
+  the same `grossCents - taxCents`. A payment before that run has its own
+  quantity: `(grossCents - taxCents) / price`, rounded, and at least 1.
 - The MRR of a subscription is the price times the quantity for a monthly
   price. For a yearly price the MRR is a twelfth of that amount, rounded to a
   cent.
-- A subscription whose status is not `active`, `trialing` or `past_due` stops
-  counting on the day of `canceledAt`. With no `canceledAt` the day is that of
-  `currentPeriodEnd`, and with neither, the end of the period the last payment
-  paid for.
+- A subscription stops counting on the day of `endedAt`. A subscription
+  canceled at the end of its paid period has `canceledAt` on the day of the
+  request and `endedAt` later, and counts until `endedAt`.
+- With no `endedAt`, a subscription whose status is not `active`, `trialing`
+  or `past_due` stops counting on the day of `canceledAt`. With no
+  `canceledAt` the day is that of `currentPeriodEnd`, and with neither, the
+  end of the period the last payment paid for.
 - A `past_due` subscription counts in MRR and is listed as revenue at risk.
 
 ## Functions that read billing
@@ -110,7 +116,7 @@ today's.
 | `netRevenueRetention(month?: Month): number \| null` | `(start + expansion - contraction - churned) / start`: MRR at the end of the month from the customers who paid at the start, divided by MRR at the start. Null when MRR at the start is 0. |
 | `arpu(asOf?: Day): number` | MRR divided by the paying customers on the day, rounded to a cent. 0 with no paying customer. |
 | `ltv(asOf?: Day): number \| null` | `arpu(asOf)` divided by the average `customerChurnRate` of the six calendar months before the month of `asOf`. Null when that average is 0. |
-| `trials(month?: Month): Trials` | `started`: the trials that began in the month. `converted`: the trials among them that have paid. `conversionRate`: `converted / started`. `active`: the subscriptions whose status is `trialing` now, each with the day `currentPeriodEnd` falls on. The first three are null, see "Records billing does not export". |
+| `trials(month?: Month): Trials` | A subscription had a trial when its `trialEnd` is set. `started`: the trials whose `startedAt` is in the month. `converted`: the trials among them whose `trialEnd` has passed and that have a counted payment on or after the day of `trialEnd`, or the status `active`. `conversionRate`: `converted / started`, null when `started` is 0. `active`: the subscriptions whose status is `trialing` now, each with the day `trialEnd` falls on and the price per month times the quantity. The first three are null when no subscription has a `startedAt`. |
 | `failedPayments(asOf?: Day): FailedPayments` | The subscriptions whose status is `past_due` now, each with its MRR, and `atRiskCents`, the sum. |
 | `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. |
 | `mrrCard(asOf?: Day): MrrCardData` | The `data` attribute of `<MrrCard>`. |
@@ -188,22 +194,31 @@ page and passes the result of the function named in the table:
 | `<CustomersChart>` | `@elements/saas-metrics/templates/customers-chart` | `months`: `mrrByMonth()` |
 | `<StatCard>` | `@elements/saas-metrics/templates/stat-card` | `label`, `value`, `note?`, `look?` (`"up"`, `"down"` or `"flat"`) |
 
-## Records billing does not export
+## The fields billing stores, and rows without them
 
-- **The start of a subscription.** Billing's `Subscription` has no start
-  time. `trials().started`, `converted` and `conversionRate` are null, and
-  the page writes "Needs a start date from billing" on the trial conversion
-  card. `MetricSubscription` has an optional `startedAt`. When a row has
-  `startedAt`, the three numbers are computed.
-- **The quantity of a subscription.** The package computes the quantity from
-  each payment's amount. A payment for part of a period gives a wrong
-  quantity until the next payment.
-- **The day a cancellation took effect.** Billing has `canceledAt`, the time
-  the cancellation was asked for. A subscription canceled at the end of its
-  paid period is counted as churned on the day of `canceledAt`.
+Billing stores `startedAt`, `trialEnd`, `quantity` and `endedAt` on a
+subscription, and `@elements/billing-stripe` fills the four from Stripe. A
+subscription written before billing had the fields has the three dates null
+and `quantity` 1 until the next import from Stripe writes the subscription
+again. `MetricSubscription` has the four as optional fields.
+
+| Field | When the field is set | When the field is null or left out |
+|---|---|---|
+| `startedAt` | The month a trial started in. | The subscription is in no month's `started` or `converted`. When no subscription has a `startedAt`, the three trial numbers are null and the page writes "Needs a start date from billing" on the trial conversion card. |
+| `trialEnd` | The subscription had a trial, and the trial converted as `trials` says above. | Null: the subscription had no trial. Left out of a `MetricSubscription`: the subscription had a trial when its `startedAt` day is before the day of its first counted payment or it never paid, and converted when it has a counted payment. A row from billing always has the field. |
+| `quantity` | The quantity from the latest run of payments with the same amount on. | Each payment's quantity is its amount before tax divided by the price, rounded. A row from billing always has a quantity, 1 by default. |
+| `endedAt` | The day the subscription churned. | The day of `canceledAt`, as "How MRR is computed for a past day" says. A subscription canceled at the end of its period is then counted as churned on the day of the request. |
+
+Billing does not store these, so the package cannot compute them:
+
+- **The day a quantity changed.** The package reads the day from the
+  payments. A quantity changed after the last payment counts from that
+  payment's day.
 - **The earlier prices and statuses of a subscription.** Each past month is
-  computed with the price the subscription has now. Revenue at risk is known
-  for today only, so `overview().revenueAtRisk.previous` is null.
+  computed with the price the subscription has now. A trial with no payment
+  after `trialEnd` is converted when its status is `active` now. Revenue at
+  risk is known for today only, so `overview().revenueAtRisk.previous` is
+  null.
 
 ## Tests
 

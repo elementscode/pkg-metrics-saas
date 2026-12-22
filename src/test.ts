@@ -4,7 +4,7 @@ import { configure } from "./configure";
 import { SaasMetricsAction } from "./models";
 import { metricsPage } from "./pages";
 import MetricsPage from "./pages/metrics/template";
-import { arpu, mrr, mrrCard, mrrMovements, overview } from "./services";
+import { arpu, mrr, mrrCard, mrrMovements, overview, trials } from "./services";
 
 /**
  * Writes one customer to billing with a $250 a month subscription that
@@ -101,6 +101,46 @@ test("saas-metrics", () => {
     equal(numbers.mrr, { value: 50000, previous: 25000, change: 25000 });
     equal(numbers.revenueAtRisk.value, 25000);
     equal(mrrCard("2026-03-31"), { currency: "usd", mrr: { value: 50000, previous: 25000, change: 25000 } });
+  });
+
+  test("the functions read the start, trial end, quantity and end billing stores", async () => {
+    const product = upsertProduct({ name: "Team plan", kind: "recurring" });
+    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: "month" });
+    const customer = upsertCustomer({ name: "third", email: "third@example.test" });
+
+    // A trial from Mar 1 to Mar 15 for two, paid on Mar 15, canceled on
+    // Apr 2 at the end of its period, ended Apr 15.
+    const subscription = await upsertSubscription({
+      customerId: customer.id,
+      priceId: price.id,
+      status: "canceled",
+      startedAt: new Date("2026-03-01T12:00:00Z"),
+      trialEnd: new Date("2026-03-15T12:00:00Z"),
+      quantity: 2,
+      canceledAt: new Date("2026-04-02T12:00:00Z"),
+      endedAt: new Date("2026-04-15T12:00:00Z"),
+    });
+
+    await recordPayment({
+      vendor: "testpay",
+      vendorId: "pay_third",
+      customerId: customer.id,
+      subscriptionId: subscription.id,
+      occurredAt: new Date("2026-03-15T12:00:00Z"),
+      grossCents: 40000,
+    });
+
+    // Two times $250, though the payment was $400.
+    equal(mrr("2026-03-31"), 50000);
+    equal(mrr("2026-04-14"), 50000);
+    equal(mrr("2026-04-15"), 0);
+    equal(mrrMovements("2026-04").churnedCents, 50000);
+
+    const march = trials("2026-03");
+
+    equal(march.started, 1);
+    equal(march.converted, 1);
+    equal(march.conversionRate, 1);
   });
 
   test("the metrics page renders the numbers of metricsPage", async () => {
