@@ -1,6 +1,6 @@
-import { changeLook, money, relativeChange } from "../../format";
+import { StatCard } from "@elements/ui/stat-card";
+import { changeTone, money, relativeChange } from "../../format";
 import { MrrCardData } from "../../models";
-import { StatCard } from "../stat-card";
 
 /**
  * Monthly recurring revenue in one card, with its change from the end of
@@ -12,7 +12,7 @@ import { StatCard } from "../stat-card";
   <StatCard
     label="MRR"
     value={money(data.mrr.value, data.currency)}
-    note={relativeChange(data.mrr)}
-    look={changeLook(data.mrr)}
+    change={relativeChange(data.mrr)}
+    tone={changeTone(data.mrr)}
   />
 </MrrCard>

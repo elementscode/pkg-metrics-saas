@@ -4,9 +4,10 @@ import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
 import { Card, CardContent } from "@elements/ui/card";
 import { Empty } from "@elements/ui/empty";
+import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import {
-  changeLook,
+  changeTone,
   count,
   dayName,
   kindName,
@@ -21,7 +22,6 @@ import { MovementKind, Trials } from "../../models";
 import { CustomersChart } from "../../templates/customers-chart";
 import { MovementsChart } from "../../templates/movements-chart";
 import { MrrChart } from "../../templates/mrr-chart";
-import { StatCard } from "../../templates/stat-card";
 
 function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
   switch (kind) {
@@ -94,50 +94,50 @@ function openMonth(data: OverviewData, month: string): void {
       <StatCard
         label="MRR"
         value={money(data.overview.mrr.value, data.overview.currency)}
-        note={relativeChange(data.overview.mrr)}
-        look={changeLook(data.overview.mrr)}
+        change={relativeChange(data.overview.mrr)}
+        tone={changeTone(data.overview.mrr)}
       />
 
       <StatCard
         label="ARR"
         value={money(data.overview.arr.value, data.overview.currency)}
-        note={relativeChange(data.overview.arr)}
-        look={changeLook(data.overview.arr)}
+        change={relativeChange(data.overview.arr)}
+        tone={changeTone(data.overview.arr)}
       />
 
       <StatCard
         label="Paying customers"
         value={count(data.overview.payingCustomers.value)}
-        note={relativeChange(data.overview.payingCustomers)}
-        look={changeLook(data.overview.payingCustomers)}
+        change={relativeChange(data.overview.payingCustomers)}
+        tone={changeTone(data.overview.payingCustomers)}
       />
 
       <StatCard
         label="ARPU"
         value={money(data.overview.arpu.value, data.overview.currency)}
-        note={relativeChange(data.overview.arpu)}
-        look={changeLook(data.overview.arpu)}
+        change={relativeChange(data.overview.arpu)}
+        tone={changeTone(data.overview.arpu)}
       />
 
       <StatCard
         label="Net revenue retention"
         value={percent(data.overview.netRevenueRetention.value)}
-        note={pointChange(data.overview.netRevenueRetention)}
-        look={changeLook(data.overview.netRevenueRetention)}
+        change={pointChange(data.overview.netRevenueRetention)}
+        tone={changeTone(data.overview.netRevenueRetention)}
       />
 
       <StatCard
         label="Customer churn"
         value={percent(data.overview.customerChurnRate.value)}
-        note={pointChange(data.overview.customerChurnRate)}
-        look={changeLook(data.overview.customerChurnRate, false)}
+        change={pointChange(data.overview.customerChurnRate)}
+        tone={changeTone(data.overview.customerChurnRate, false)}
       />
 
       <StatCard
         label="Trial conversion"
         value={trialRate(data.overview.trialConversionRate.value)}
-        note={trialNote(data.trials, pointChange(data.overview.trialConversionRate))}
-        look={changeLook(data.overview.trialConversionRate)}
+        change={trialNote(data.trials, pointChange(data.overview.trialConversionRate))}
+        tone={changeTone(data.overview.trialConversionRate)}
       />
 
       <StatCard

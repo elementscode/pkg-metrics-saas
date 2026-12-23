@@ -136,15 +136,16 @@ export function pointChange(stat: Stat): string {
 }
 
 /**
- * Whether a change is good news, bad news or neither. `higherIsBetter` is
+ * Whether a change is good news, bad news or neither, as the tone of a
+ * StatCard from @elements/ui. `higherIsBetter` is
  * false for churn and revenue at risk.
  */
-export function changeLook(stat: Stat, higherIsBetter: boolean = true): "up" | "down" | "flat" {
+export function changeTone(stat: Stat, higherIsBetter: boolean = true): "good" | "bad" | "neutral" {
   if (stat.change === null || stat.change === 0) {
-    return "flat";
+    return "neutral";
   }
 
-  return stat.change > 0 === higherIsBetter ? "up" : "down";
+  return stat.change > 0 === higherIsBetter ? "good" : "bad";
 }
 
 /** A movement kind as a word for a table. */

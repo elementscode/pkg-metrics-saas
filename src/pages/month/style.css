@@ -13,10 +13,11 @@
     gap: var(--space-2);
   }
 
-  /* Seven cards are narrower than the cards of the metrics page, and an
-     amount here can have cents, so the amount is sized smaller to fit. */
-  .saas-metrics-equation .saas-metrics-stat-value {
-    font-size: clamp(var(--text-sm), 10.5cqi, var(--text-2xl));
+  /* An amount here can have cents and a card is narrow, so the largest
+     size of an amount is set low: the seven amounts are drawn at nearly
+     one size, whatever their lengths. */
+  .saas-metrics-equation .card.stat-card.is-sm {
+    --stat-card-value-max: var(--text-lg);
   }
 
   /* On a narrower screen the row wraps, and each card keeps its sign. */

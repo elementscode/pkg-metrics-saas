@@ -281,7 +281,9 @@ page and passes the result of the function named in the table:
 | `<MrrChart>` | `@elements/saas-metrics/templates/mrr-chart` | `months`: `mrrByMonth()`, `currency?`, `onMonth?` |
 | `<MovementsChart>` | `@elements/saas-metrics/templates/movements-chart` | `months`: `mrrByMonth()`, `currency?`, `onMonth?` |
 | `<CustomersChart>` | `@elements/saas-metrics/templates/customers-chart` | `months`: `mrrByMonth()`, `onMonth?` |
-| `<StatCard>` | `@elements/saas-metrics/templates/stat-card` | `label`, `value`, `note?`, `look?` (`"up"`, `"down"` or `"flat"`) |
+
+The stat cards of both pages are `<StatCard>` from `@elements/ui/stat-card`.
+`<MrrCard>` renders one.
 
 `onMonth: (month: string) => unknown` is called with the month, `"2026-08"`,
 when a person clicks it in the chart. `<Overview>` passes a function that

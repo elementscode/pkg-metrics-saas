@@ -1,10 +1,10 @@
 import "./style.css";
 import type { MonthData } from "./index";
 import { Empty } from "@elements/ui/empty";
+import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { count, money, moneyWithCents, monthDay, monthLong, percent, plansHeld } from "../../format";
 import { CustomerMovement, MovementKind } from "../../models";
-import { StatCard } from "../../templates/stat-card";
 
 /* The five movements in the order of the equation, each with the heading
    of its table. */
@@ -160,19 +160,19 @@ function rates(data: MonthData): Rate[] {
     </div>
 
     <div class="saas-metrics-equation">
-      <StatCard label="Start of month" value={amounts(data)(data.movements.startCents)}
+      <StatCard size="sm" label="Start of month" value={amounts(data)(data.movements.startCents)}
                 note={people(data.movements.startCustomers)} />
-      <StatCard label="+ New" value={amounts(data)(data.movements.newCents)}
+      <StatCard size="sm" label="+ New" value={amounts(data)(data.movements.newCents)}
                 note={people(data.movements.newCustomers)} />
-      <StatCard label="+ Expansion" value={amounts(data)(data.movements.expansionCents)}
+      <StatCard size="sm" label="+ Expansion" value={amounts(data)(data.movements.expansionCents)}
                 note={people(customersOf(data, "expansion"))} />
-      <StatCard label="+ Reactivation" value={amounts(data)(data.movements.reactivationCents)}
+      <StatCard size="sm" label="+ Reactivation" value={amounts(data)(data.movements.reactivationCents)}
                 note={people(data.movements.reactivatedCustomers)} />
-      <StatCard label={"\u2212 Contraction"} value={amounts(data)(data.movements.contractionCents)}
+      <StatCard size="sm" label={"\u2212 Contraction"} value={amounts(data)(data.movements.contractionCents)}
                 note={people(customersOf(data, "contraction"))} />
-      <StatCard label={"\u2212 Churned"} value={amounts(data)(data.movements.churnedCents)}
+      <StatCard size="sm" label={"\u2212 Churned"} value={amounts(data)(data.movements.churnedCents)}
                 note={people(data.movements.churnedCustomers)} />
-      <StatCard label={endLabel(data)} value={amounts(data)(data.movements.endCents)}
+      <StatCard size="sm" label={endLabel(data)} value={amounts(data)(data.movements.endCents)}
                 note={people(data.movements.endCustomers)} />
     </div>
 
