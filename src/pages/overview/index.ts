@@ -1,5 +1,5 @@
-import { Request, Response, redirect } from "@elements/app";
-import { authorize, metricsSaasOptions } from "../../configure";
+import { Request, Response } from "@elements/app";
+import { authorize } from "../../configure";
 import {
   failedPaymentsOf,
   firstMonthOf,
@@ -29,9 +29,6 @@ export interface OverviewData {
   /** The page's title, for the app's <title>. */
   title: string;
 
-  /** The path option: where the app routes this page. */
-  path: string;
-
   /**
    * The month of the first subscription, or null with no subscription. A
    * month from this one on has a month page.
@@ -58,6 +55,15 @@ export interface OverviewData {
   running: Paged<ActiveTrial>;
 }
 
+/**
+ * The links of the overview page, which the app's wrapper template passes
+ * as `links`. month returns the address the app routes the month page at
+ * for a month, given the month as "2026-08".
+ */
+export interface OverviewLinks {
+  month: (month: string) => string;
+}
+
 function pageNumber(value: unknown): number {
   return Number(value) || 1;
 }
@@ -71,23 +77,13 @@ function pageNumber(value: unknown): number {
  * Each of the three tables shows one page of its rows, and the page of each
  * is in the query string: `page` for the movements, `pastDue` for the
  * subscriptions that are past due and `trials` for the trials that are
- * running.
- *
- * A request with `?month=2026-08` is sent on to that month's page, so a
- * link to the metrics of one month lands on the month. It has a route's
- * signature, so an app's route passes its own req and res.
+ * running. It has a route's signature, so an app's route passes its own
+ * req and res.
  *
  * @server
  */
 export default function load(req: Request, res: Response): OverviewData {
   authorize(MetricsSaasAction.Read);
-
-  const path = metricsSaasOptions().path;
-  const month = req.query?.month;
-
-  if (typeof month === "string" && month !== "") {
-    redirect(`${path}/months/${encodeURIComponent(month)}`);
-  }
 
   const asOf = today();
   const history = loadHistory();
@@ -97,7 +93,6 @@ export default function load(req: Request, res: Response): OverviewData {
 
   return {
     title: "Metrics",
-    path,
     firstMonth: firstMonthOf(history),
     overview: overviewOf(history, asOf),
     months: months.map(totalsOf),

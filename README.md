@@ -36,21 +36,11 @@ installs `@elements/billing`.
 
 ### Config Keys
 
-```jsoc config.jsoc
-metricsSaas: {
-  path: "/b/metrics",
-  customerPath: "/b/billing/customers",
-},
-```
-
-`path` is the path the app routes the overview page at. `customerPath` is
-the path of the app's page for one customer, without the id: a customer's
-name on the month page links to `<customerPath>/<customerId>`. Both keys
-work in development with no value: `path` is `"/metrics"` when the key is
-left out, and with no `customerPath` a customer's name is plain text.
-Neither key needs another value in production. A third option, `currency`,
-is `"USD"` by default, and the `configure` call below passes billing's
-currency in its place.
+The app's `config.jsoc` needs no section for this package. The package has
+one option, `currency`, which is `"USD"` by default, and the `configure` call
+below passes billing's currency in its place. The package has no path
+option: the app's `index.ts` routes the two pages, and the app's wrapper
+templates pass each page its links.
 
 ### Setup
 
@@ -58,13 +48,12 @@ The call goes in the app's `setup/packages.ts`, after `billing.configure`.
 The web server, the job worker and the tests all run that file.
 
 ```ts setup/packages.ts
-import config from "#config";
 import * as billing from "@elements/billing";
 import * as metricsSaas from "@elements/metrics-saas";
 import { authorizeMetricsSaas } from "#app/shared/guard";
 
 metricsSaas.configure(
-  { ...config.metricsSaas, currency: billing.billingOptions().currency },
+  { currency: billing.billingOptions().currency },
   {
     authorize: authorizeMetricsSaas,
     subscriptions: () =>
@@ -78,7 +67,8 @@ metricsSaas.configure(
 ### Routes
 
 The package has two pages and no router. The app routes both in `index.ts`,
-under the `path` key.
+at paths the app chooses. The route of the month page has a `:month`
+segment, which the page's `load` reads.
 
 ```ts index.ts
 import metrics from "#app/pages/metrics";
@@ -91,10 +81,15 @@ app.route("/b/metrics/months/:month", metricsMonth);
 Each route is a wrapper page of the app: a folder with two files. `index.ts`
 calls the package's `load(req, res)`, and `template.ehtml` holds `<html>`,
 the app's layout and the package's template. The month page of the `saas`
-app is below. The overview page differs only in the page's name: it imports
-`@elements/metrics-saas/pages/overview`, and its template is `Overview` with
-the data type `OverviewData`. `shellFor`, `Shell`, `SiteLayout`, the favicon
-and `style.css` are the app's own files.
+app is below. `shellFor`, `Shell`, `SiteLayout`, the favicon and `style.css`
+are the app's own files.
+
+The wrapper template passes the package's template its `links`: the address
+of each page the package's page links to, written with the paths of the
+routes above. `links.overview` is the overview page. `links.month` is given
+a month, such as `2026-08`, and returns that month's page. `links.customer`
+is given a customer's id and returns the app's page for that customer, which
+in this app is the customer page of `@elements/billing`.
 
 ```ts app/pages/metrics-month/index.ts
 import { Request, Response } from "@elements/app";
@@ -129,10 +124,30 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
   </head>
   <body>
     <SiteLayout {shell} active="metrics">
-      <Month {data} />
+      <Month
+        {data}
+        links={{
+          overview: "/b/metrics",
+          month: (month) => `/b/metrics/months/${month}`,
+          customer: (id) => `/b/billing/customers/${id}`,
+        }}
+      />
     </SiteLayout>
   </body>
 </html>
+```
+
+The overview page has the same two files. Its `index.ts` imports `load` from
+`@elements/metrics-saas/pages/overview`, and its template imports `Overview`
+and the data type `OverviewData`. `<Overview>` takes one link:
+
+```ehtml app/pages/metrics/template.ehtml
+<Overview
+  {data}
+  links={{
+    month: (month) => `/b/metrics/months/${month}`,
+  }}
+/>
 ```
 
 ### Menu
@@ -223,8 +238,6 @@ function configure(opts?: MetricsSaasOptions, hooks?: MetricsSaasHooks): void;
 function metricsSaasOptions(): Required<MetricsSaasOptions>;
 
 interface MetricsSaasOptions {
-  path?: string; // where the app routes the overview page, "/metrics" by default
-  customerPath?: string; // where the app shows one customer, "" by default
   currency?: string; // the currency of every amount, "USD" by default
 }
 
@@ -238,11 +251,6 @@ enum MetricsSaasAction {
   Read,
 }
 ```
-
-`customerPath` is the address of the app's page for one customer, without the
-id, such as `"/billing/customers"`. When it is set, a customer's name on the
-month page is a link to `${customerPath}/${customerId}`. When it is `""`, the
-name is plain text.
 
 `currency` is the currency every amount is written in. A subscription or a row
 of history whose `currency` is another one adds nothing to MRR, so no sum
@@ -418,13 +426,28 @@ The package has no router and no `<html>` page. Each page is one folder under
 `src/pages` with two files. `index.ts` exports the page's data type and a
 default `load(req, res)` function, which calls `authorize`, calls
 `loadHistory()` once and returns the data. `template.ehtml` exports one
-template that takes the data in its `data` attribute and holds the content of
-the page.
+template that takes the data in its `data` attribute and the page's links in
+its `links` attribute, and holds the content of the page. Both attributes are
+required. `index.ts` also exports the type of `links`:
 
-| Page folder | Tag | Data type | Route in the app | What `load` checks |
-|---|---|---|---|---|
-| `overview` | `<Overview>` | `OverviewData` | `<path>` | `authorize(MetricsSaasAction.Read)` |
-| `month` | `<Month>` | `MonthData` | `<path>/months/:month` | `authorize(MetricsSaasAction.Read)`, then throws a `NotFoundError` when `req.params.month` is not a month that has a page |
+```ts
+// @elements/metrics-saas/pages/overview
+interface OverviewLinks {
+  month: (month: string) => string;
+}
+
+// @elements/metrics-saas/pages/month
+interface MonthLinks {
+  overview: string;
+  month: (month: string) => string;
+  customer: (id: string) => string;
+}
+```
+
+| Page folder | Tag | Data type | Links type | Route in the app | What `load` checks |
+|---|---|---|---|---|---|
+| `overview` | `<Overview>` | `OverviewData` | `OverviewLinks` | A path the app chooses, such as `/metrics` | `authorize(MetricsSaasAction.Read)` |
+| `month` | `<Month>` | `MonthData` | `MonthLinks` | A path the app chooses with a `:month` segment, such as `/metrics/months/:month` | `authorize(MetricsSaasAction.Read)`, then throws a `NotFoundError` when `req.params.month` is not a month that has a page |
 
 Every data type has `title`, for the app's `<title>` and the page's `<h1>`:
 `"Metrics"` on the overview page and the month in words, such as
@@ -435,18 +458,21 @@ for the request: `load` returns 25 rows of the list and the count of all of
 them, and the page number is in the query string.
 
 **The overview page.** A click on a month of one of its three charts opens
-that month's page, and so does the button at the end of the movements table's
-heading. The page has three tables: the customers whose MRR changed this month
-(`?page=`), the subscriptions that are past due (`?pastDue=`) and the trials
-that are running (`?trials=`). A request with `?month=2026-08` is redirected
-to `<path>/months/2026-08`.
+that month's page, at the address `links.month` returns, and so does the
+button at the end of the movements table's heading. The page has three
+tables: the customers whose MRR changed this month (`?page=`), the
+subscriptions that are past due (`?pastDue=`) and the trials that are
+running (`?trials=`). A link to a page of a table is the query alone, such
+as `?page=2`, so the browser keeps the path it is at.
 
 **The month page.** `:month` is written `"2026-08"`. From top to bottom the
-page has a link back to the overview page, the month in words with buttons
-for the month before and the month after, the movement of MRR as an equation
+page has a link back to the overview page (`links.overview`), the month in
+words with buttons for the month before and the month after (`links.month`),
+the movement of MRR as an equation
 (start of month, plus new, expansion and reactivation, minus contraction and
 churned, equals end of month) with the count of customers under each amount,
-one table of the customers whose MRR changed, and a table of the month's
+one table of the customers whose MRR changed, each name a link to
+`links.customer` of the customer's id, and a table of the month's
 trial conversion, customer churn, revenue churn and net revenue retention,
 each with a sentence that works the rate out with the month's numbers. The
 table of customers shows one page (`?page=`) and has a filter by movement

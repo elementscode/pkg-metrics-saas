@@ -1,5 +1,5 @@
 import "./style.css";
-import type { OverviewData } from "./index";
+import type { OverviewData, OverviewLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
 import { ButtonLink } from "@elements/ui/button";
@@ -57,20 +57,22 @@ function trialPlan(trial: ActiveTrial, currency: string): string {
 
 /* A click on a month of a chart opens that month's page. A month before
    the first subscription has no page, so a click on it does nothing. */
-function openMonth(data: OverviewData, month: string): void {
+function openMonth(data: OverviewData, links: OverviewLinks, month: string): void {
   if (data.firstMonth === null || month < data.firstMonth) {
     return;
   }
 
-  redirect(`${data.path}/months/${month}`);
+  redirect(links.month(month));
 }
 
 /* The three tables of the page, by the name each one's page has in the
    query string. */
 type TableName = "page" | "pastDue" | "trials";
 
-/* The address of a page of one table, with the pages of the other two kept. */
-function pageUrl(data: OverviewData, table: TableName, page: number): string {
+/* The link to a page of one table, with the pages of the other two kept:
+   a query on the address the browser is at. With every table on its first
+   page the query is empty, and "?" alone is that address with no query. */
+function pageQuery(data: OverviewData, table: TableName, page: number): string {
   const pages: Record<TableName, number> = {
     page: data.moved.page,
     pastDue: data.pastDue.page,
@@ -83,17 +85,19 @@ function pageUrl(data: OverviewData, table: TableName, page: number): string {
     .filter(([, each]) => each > 1)
     .map(([name, each]) => `${name}=${each}`);
 
-  return query.length > 0 ? `${data.path}?${query.join("&")}` : data.path;
+  return `?${query.join("&")}`;
 }
 
 /**
  * The whole content of the metrics page: the headline numbers, MRR by
  * month, its movements, paying customers, this month's movements customer
  * by customer, the subscriptions that are past due and the trials that are
- * running. data is what the page's load function returns.
+ * running. data is what the page's load function returns. links gives the
+ * address of a month's page in the app.
  */
 <Overview (
   data: OverviewData,
+  links: OverviewLinks,
 )>
   <div class="metrics-saas stack is-xl">
     <PageHeader title={data.title} description={`Recurring revenue as of ${dayName(data.overview.asOf)}.`} />
@@ -157,20 +161,20 @@ function pageUrl(data: OverviewData, table: TableName, page: number): string {
 
     <Card title="MRR by month" description="Click a month to see what moved it.">
       <CardContent>
-        <MrrChart months={data.months} onMonth={(month: string) => openMonth(data, month)} currency={data.overview.currency} />
+        <MrrChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
       </CardContent>
     </Card>
 
     <div class="metrics-saas-panels">
       <Card title="MRR movements" description="New, expansion and reactivation add. Contraction and churn take away.">
         <CardContent>
-          <MovementsChart months={data.months} onMonth={(month: string) => openMonth(data, month)} currency={data.overview.currency} />
+          <MovementsChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
         </CardContent>
       </Card>
 
       <Card title="Paying customers" description="At the end of each month.">
         <CardContent>
-          <CustomersChart months={data.months} onMonth={(month: string) => openMonth(data, month)} />
+          <CustomersChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} />
         </CardContent>
       </Card>
     </div>
@@ -180,11 +184,11 @@ function pageUrl(data: OverviewData, table: TableName, page: number): string {
       page={data.moved.page}
       pageSize={data.moved.pageSize}
       total={data.moved.total}
-      href={(page: number) => pageUrl(data, "page", page)}
+      href={(page: number) => pageQuery(data, "page", page)}
       emptyTitle="No movements this month."
       emptyDescription="A customer appears here when their MRR changes."
     >
-      <ButtonLink slot="actions" variant="outline" href={`${data.path}/months/${data.movements.month}`}>
+      <ButtonLink slot="actions" variant="outline" href={links.month(data.movements.month)}>
         All of {monthLong(data.movements.month)} →
       </ButtonLink>
 
@@ -218,7 +222,7 @@ function pageUrl(data: OverviewData, table: TableName, page: number): string {
       page={data.pastDue.page}
       pageSize={data.pastDue.pageSize}
       total={data.pastDue.total}
-      href={(page: number) => pageUrl(data, "pastDue", page)}
+      href={(page: number) => pageQuery(data, "pastDue", page)}
     >
       <Table label="Past due subscriptions">
         <table>
@@ -246,7 +250,7 @@ function pageUrl(data: OverviewData, table: TableName, page: number): string {
       page={data.running.page}
       pageSize={data.running.pageSize}
       total={data.running.total}
-      href={(page: number) => pageUrl(data, "trials", page)}
+      href={(page: number) => pageQuery(data, "trials", page)}
     >
       <Table label="Trials running">
         <table>

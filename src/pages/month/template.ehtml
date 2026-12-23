@@ -1,5 +1,5 @@
 import "./style.css";
-import type { MonthData } from "./index";
+import type { MonthData, MonthLinks } from "./index";
 import { Badge } from "@elements/ui/badge";
 import { Button, ButtonLink } from "@elements/ui/button";
 import { NativeSelect } from "@elements/ui/native-select";
@@ -30,12 +30,10 @@ const KIND_OPTIONS = [
   { value: "churned", label: "Churned" },
 ];
 
-function monthUrl(data: MonthData): string {
-  return `${data.path}/months/${data.month}`;
-}
-
-/* The address of a page of the table, with the movement filter kept. */
-function pageUrl(data: MonthData, page: number): string {
+/* The link to a page of the table, with the movement filter kept: a query
+   on the address the browser is at. With no filter and the first page the
+   query is empty, and "?" alone is that address with no query. */
+function pageQuery(data: MonthData, page: number): string {
   const query: string[] = [];
 
   if (data.kind !== "") {
@@ -46,7 +44,7 @@ function pageUrl(data: MonthData, page: number): string {
     query.push(`page=${page}`);
   }
 
-  return query.length > 0 ? `${monthUrl(data)}?${query.join("&")}` : monthUrl(data);
+  return `?${query.join("&")}`;
 }
 
 function people(value: number): string {
@@ -149,22 +147,25 @@ function rates(data: MonthData): Rate[] {
  * The whole content of the page of one month: where the page is and the way
  * back, the movement of MRR as an equation, one page of the customers whose
  * MRR changed, with a filter by movement, and the month's trials and rates.
- * data is what the page's load function returns.
+ * data is what the page's load function returns. links gives the address
+ * of the overview page, of another month's page and of a customer's page in
+ * the app.
  */
 <Month (
   data: MonthData,
+  links: MonthLinks,
 )>
   <div class="metrics-saas metrics-saas-month stack is-xl">
     <PageHeader
       title={data.title}
       description="What moved recurring revenue this month."
-      backHref={data.path}
+      backHref={links.overview}
       backText="Metrics"
     >
       <ButtonLink e:if={data.previousMonth !== null} slot="actions" variant="outline" rel="prev"
-                  href={`${data.path}/months/${data.previousMonth}`}>← {monthLong(data.previousMonth ?? "")}</ButtonLink>
+                  href={links.month(data.previousMonth ?? "")}>← {monthLong(data.previousMonth ?? "")}</ButtonLink>
       <ButtonLink e:if={data.nextMonth !== null} slot="actions" variant="outline" rel="next"
-                  href={`${data.path}/months/${data.nextMonth}`}>{monthLong(data.nextMonth ?? "")} →</ButtonLink>
+                  href={links.month(data.nextMonth ?? "")}>{monthLong(data.nextMonth ?? "")} →</ButtonLink>
     </PageHeader>
 
     <div class="metrics-saas-equation">
@@ -188,13 +189,13 @@ function rates(data: MonthData): Rate[] {
       page={data.moved.page}
       pageSize={data.moved.pageSize}
       total={data.moved.total}
-      href={(page: number) => pageUrl(data, page)}
+      href={(page: number) => pageQuery(data, page)}
       filtered={data.kind !== ""}
       emptyTitle="No customer's recurring revenue changed this month."
       emptyDescription="A customer appears here when they start, change or cancel a subscription."
       filteredTitle="No customer had this movement this month."
     >
-      <ToolbarForm slot="toolbar" action={monthUrl(data)} label="Filter movements" summary={people(data.moved.total)}>
+      <ToolbarForm slot="toolbar" label="Filter movements" summary={people(data.moved.total)}>
         <NativeSelect name="kind" value={data.kind} options={KIND_OPTIONS} aria-label="Movement" />
         <Button slot="actions" type="submit">Filter</Button>
       </ToolbarForm>
@@ -214,9 +215,8 @@ function rates(data: MonthData): Rate[] {
           <tbody>
             <tr e:for={each of data.moved.rows} e:key={(each) => each.customerId}>
               <TableCell>
-                <a e:if={data.customerPath !== ""} class="link-action"
-                   href={`${data.customerPath}/${each.customerId}`}>{each.customerName || each.customerEmail || each.customerId}</a>
-                <span e:else>{each.customerName || each.customerEmail || each.customerId}</span>
+                <a class="link-action"
+                   href={links.customer(each.customerId)}>{each.customerName || each.customerEmail || each.customerId}</a>
               </TableCell>
               <TableCell>{each.customerEmail}</TableCell>
               <TableCell><Badge variant={kindLook(each.kind)}>{kindName(each.kind)}</Badge></TableCell>

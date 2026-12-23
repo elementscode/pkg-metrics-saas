@@ -5,16 +5,6 @@ import { MetricChange, MetricSubscription, MetricsSaasAction } from "./models";
  * Plain values from the app's config.jsoc, passed as `config.metricsSaas`.
  */
 export interface MetricsSaasOptions {
-  /** The path the app routes the overview page at. Links in the pages start with it. */
-  path?: string;
-
-  /**
-   * Where the app shows one customer, such as "/billing/customers". When
-   * set, a customer's name on the month page links to
-   * `${customerPath}/${customerId}`. Left out, the name is plain text.
-   */
-  customerPath?: string;
-
   /**
    * The currency every amount is in and is written in. A subscription
    * priced in another currency adds nothing to a sum of money.
@@ -49,8 +39,6 @@ export interface MetricsSaasHooks {
 }
 
 const DEFAULTS: Required<MetricsSaasOptions> = {
-  path: "/metrics",
-  customerPath: "",
   currency: "USD",
 };
 
