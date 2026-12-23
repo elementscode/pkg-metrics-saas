@@ -280,6 +280,32 @@ test("metrics-saas", () => {
     // The filter form names no address, so it asks the page the browser is at.
     equal(page.includes("<form"), true);
     equal(page.includes("action="), false);
+
+    // With no link to a customer's page each name is written with no link.
+    const plain = new MonthPage({ data, links: { ...MONTH_LINKS, customer: null } }).toHtml();
+
+    equal(appLinks(plain), ["/numbers", "/numbers/of/2026-02", "/numbers/of/2026-04"]);
+    equal(plain.includes("<span>third</span>"), true);
+    equal(plain.includes("<span>second</span>"), true);
+  });
+
+  test("the overview page with no link to the month page draws no link to a month", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
+
+    paying(rows, "first", "2025-11-03");
+    serve(rows);
+
+    const data = loadOverview(request(), RES);
+    const linked = new OverviewPage({ data, links: OVERVIEW_LINKS }).toHtml();
+    const plain = new OverviewPage({ data, links: { month: null } }).toHtml();
+
+    equal(appLinks(linked), [`/numbers/of/${data.movements.month}`]);
+    equal(linked.includes("Click a month to see what moved it."), true);
+
+    equal(appLinks(plain), []);
+    equal(plain.includes("Click a month to see what moved it."), false);
+    equal(plain.includes("MRR by month"), true);
+    equal(plain.includes("Movements in"), true);
   });
 
   test("the month page's table is filtered by the movement the address names", () => {

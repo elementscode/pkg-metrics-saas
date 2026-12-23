@@ -56,13 +56,25 @@ function trialPlan(trial: ActiveTrial, currency: string): string {
 }
 
 /* A click on a month of a chart opens that month's page. A month before
-   the first subscription has no page, so a click on it does nothing. */
+   the first subscription has no page, so a click on it does nothing, and
+   so does every click in an app that passes no link to the month page. */
 function openMonth(data: OverviewData, links: OverviewLinks, month: string): void {
-  if (data.firstMonth === null || month < data.firstMonth) {
+  if (links.month === null || data.firstMonth === null || month < data.firstMonth) {
     return;
   }
 
   redirect(links.month(month));
+}
+
+/* The address of a month's page, or "" in an app that passes no link to it. */
+function monthHref(links: OverviewLinks, month: string): string {
+  return links.month === null ? "" : links.month(month);
+}
+
+/* The line under the heading of the first chart. It names the click only
+   when a click opens a page. */
+function mrrChartNote(links: OverviewLinks): string {
+  return links.month === null ? "At the end of each month." : "Click a month to see what moved it.";
 }
 
 /* The three tables of the page, by the name each one's page has in the
@@ -93,7 +105,8 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
  * month, its movements, paying customers, this month's movements customer
  * by customer, the subscriptions that are past due and the trials that are
  * running. data is what the page's load function returns. links gives the
- * address of a month's page in the app.
+ * address of a month's page in the app, or null for an app that does not
+ * route the month page.
  */
 <Overview (
   data: OverviewData,
@@ -159,7 +172,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
       />
     </div>
 
-    <Card title="MRR by month" description="Click a month to see what moved it.">
+    <Card title="MRR by month" description={mrrChartNote(links)}>
       <CardContent>
         <MrrChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
       </CardContent>
@@ -188,7 +201,8 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
       emptyTitle="No movements this month."
       emptyDescription="A customer appears here when their MRR changes."
     >
-      <ButtonLink slot="actions" variant="outline" href={links.month(data.movements.month)}>
+      <ButtonLink e:if={links.month !== null} slot="actions" variant="outline"
+                  href={monthHref(links, data.movements.month)}>
         All of {monthLong(data.movements.month)} →
       </ButtonLink>
 

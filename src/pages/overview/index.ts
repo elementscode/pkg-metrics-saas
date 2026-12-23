@@ -58,10 +58,12 @@ export interface OverviewData {
 /**
  * The links of the overview page, which the app's wrapper template passes
  * as `links`. month returns the address the app routes the month page at
- * for a month, given the month as "2026-08".
+ * for a month, given the month as "2026-08". An app that does not route
+ * the month page passes null: a click on a month of a chart then opens
+ * nothing, and the movements table has no button to the month.
  */
 export interface OverviewLinks {
-  month: (month: string) => string;
+  month: ((month: string) => string) | null;
 }
 
 function pageNumber(value: unknown): number {

@@ -25,12 +25,14 @@ export interface MonthData extends Omit<MonthDetail, "movements"> {
  * `links`. overview is the address the app routes the overview page at.
  * month returns the address the app routes this page at for another month,
  * given the month as "2026-08". customer returns the address of the app's
- * page for one customer, given the customer's id.
+ * page for one customer, given the customer's id. An app with no page for
+ * a customer passes null, and each customer's name is then text with no
+ * link.
  */
 export interface MonthLinks {
   overview: string;
   month: (month: string) => string;
-  customer: (id: string) => string;
+  customer: ((id: string) => string) | null;
 }
 
 /**

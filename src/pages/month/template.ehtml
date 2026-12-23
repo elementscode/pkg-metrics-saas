@@ -149,7 +149,7 @@ function rates(data: MonthData): Rate[] {
  * MRR changed, with a filter by movement, and the month's trials and rates.
  * data is what the page's load function returns. links gives the address
  * of the overview page, of another month's page and of a customer's page in
- * the app.
+ * the app. With links.customer null a customer's name is text with no link.
  */
 <Month (
   data: MonthData,
@@ -215,8 +215,9 @@ function rates(data: MonthData): Rate[] {
           <tbody>
             <tr e:for={each of data.moved.rows} e:key={(each) => each.customerId}>
               <TableCell>
-                <a class="link-action"
-                   href={links.customer(each.customerId)}>{each.customerName || each.customerEmail || each.customerId}</a>
+                <a e:if={links.customer !== null} class="link-action"
+                   href={links.customer?.(each.customerId)}>{each.customerName || each.customerEmail || each.customerId}</a>
+                <span e:if={links.customer === null}>{each.customerName || each.customerEmail || each.customerId}</span>
               </TableCell>
               <TableCell>{each.customerEmail}</TableCell>
               <TableCell><Badge variant={kindLook(each.kind)}>{kindName(each.kind)}</Badge></TableCell>
