@@ -19,35 +19,54 @@ Money is an integer number of cents. A day is a UTC day written
 A month is a calendar month written `"2026-12"`. A rate is a fraction: `0.05`
 is 5%.
 
-## Tables and enums
+## Integration
 
-The package has no table, no migration and no Postgres enum. It writes no
-rows.
+Each block below is copied from the `saas` reference app, where the build
+type checks it.
 
-`MetricStatus` holds the three statuses the metrics compare a row's `status`
-with: `Trialing = "trialing"`, `Active = "active"` and
-`PastDue = "pastDue"`. A row with any other status is a subscription that is
-not running. `MetricsSaasAction` is the enum of actions, below.
+### Install
 
-## The app's edits
+```bash Terminal
+elements install @elements/metrics-saas
+```
 
-The `configure` call goes in the app's `setup/packages.ts`, after
-`billing.configure`. The two routes go in `index.ts`. The package has no
-router: the app routes each page, and "Pages and templates" below has the two
-files of an app page.
+The package has no table and reads every subscription through two hooks, so
+the app also needs a package that stores subscriptions. The `saas` app
+installs `@elements/billing`.
 
-This block connects the package to `@elements/billing`. Each hook returns
-billing's rows with one field added, `recurringCents`, which is billing's
-`recurringCents` of the row.
+### Config Keys
+
+```jsoc config.jsoc
+metricsSaas: {
+  path: "/b/metrics",
+  customerPath: "/b/billing/customers",
+},
+```
+
+`path` is the path the app routes the overview page at. `customerPath` is
+the path of the app's page for one customer, without the id: a customer's
+name on the month page links to `<customerPath>/<customerId>`. Both keys
+work in development with no value: `path` is `"/metrics"` when the key is
+left out, and with no `customerPath` a customer's name is plain text.
+Neither key needs another value in production. A third option, `currency`,
+is `"USD"` by default, and the `configure` call below passes billing's
+currency in its place.
+
+### Setup
+
+The call goes in the app's `setup/packages.ts`, after `billing.configure`.
+The web server, the job worker and the tests all run that file.
 
 ```ts setup/packages.ts
+import config from "#config";
 import * as billing from "@elements/billing";
 import * as metricsSaas from "@elements/metrics-saas";
+import { authorizeMetricsSaas } from "#app/shared/guard";
 
 metricsSaas.configure(
   { ...config.metricsSaas, currency: billing.billingOptions().currency },
   {
-    authorize: guard.metricsSaas,
+    authorize: authorizeMetricsSaas,
     subscriptions: () =>
       billing.listSubscriptions().map((row) => ({ ...row, recurringCents: billing.recurringCents(row) })),
     subscriptionChanges: () =>
@@ -56,27 +75,148 @@ metricsSaas.configure(
 );
 ```
 
-`guard.metricsSaas` is the app's function that checks the role of the signed
-in user and returns `true`. `billing.recurringCents(row)` reads the row's
-status, price, interval and quantity, so a row of history returns the amount
-the subscription added from that row's `occurredAt` on.
+### Routes
+
+The package has two pages and no router. The app routes both in `index.ts`,
+under the `path` key.
 
 ```ts index.ts
 import metrics from "#app/pages/metrics";
 import metricsMonth from "#app/pages/metrics-month";
 
-app.route("/metrics", metrics);
-app.route("/metrics/months/:month", metricsMonth);
+app.route("/b/metrics", metrics);
+app.route("/b/metrics/months/:month", metricsMonth);
 ```
 
-```jsoc config.jsoc
-metricsSaas: {
-  path: "/metrics",
-  customerPath: "/billing/customers",
-},
+Each route is a wrapper page of the app: a folder with two files. `index.ts`
+calls the package's `load(req, res)`, and `template.ehtml` holds `<html>`,
+the app's layout and the package's template. The month page of the `saas`
+app is below. The overview page differs only in the page's name: it imports
+`@elements/metrics-saas/pages/overview`, and its template is `Overview` with
+the data type `OverviewData`. `shellFor`, `Shell`, `SiteLayout`, the favicon
+and `style.css` are the app's own files.
+
+```ts app/pages/metrics-month/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/metrics-saas/pages/month";
+import { shellFor } from "#app/shared/shell";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({
+    shell: shellFor(req),
+    data: load(req, res),
+  });
+}
 ```
 
-## configure
+```ehtml app/pages/metrics-month/template.ehtml
+import "./style.css";
+import favicon from "#app/shared/assets/favicons/favicon.svg";
+import type { MonthData } from "@elements/metrics-saas/pages/month";
+import { Month } from "@elements/metrics-saas/pages/month/template";
+import { Shell } from "#app/shared/site";
+import { SiteLayout } from "#app/shared/templates/site-layout";
+
+<html lang="en" class="page-metrics-month" (
+  shell: Shell = { sidebarOpen: true, userName: "" },
+  data: MonthData,
+)>
+  <head>
+    <title>{data.title}</title>
+    <meta name="description" content="What moved recurring revenue in one month, customer by customer.">
+    <link rel="icon" type="image/svg+xml" href={favicon} />
+  </head>
+  <body>
+    <SiteLayout {shell} active="metrics">
+      <Month {data} />
+    </SiteLayout>
+  </body>
+</html>
+```
+
+### Menu
+
+The overview page has one menu entry, in the list of the app's menu file,
+`app/shared/templates/site-layout/index.ehtml`. The month page has no entry,
+because the overview page links to each month.
+
+```ts app/shared/templates/site-layout/index.ehtml
+{ page: "metrics", label: "Metrics", href: "/b/metrics", icon: "trending-up" },
+```
+
+### Hooks
+
+The package has three hooks, and the `configure` call above passes all
+three.
+
+`subscriptions` and `subscriptionChanges` connect the package to
+`@elements/billing`. `subscriptions` returns every subscription as it is
+now, and `subscriptionChanges` returns every row of the subscriptions'
+history. Each hook returns billing's rows with one field added,
+`recurringCents`: the amount the row adds to recurring revenue per month.
+`billing.recurringCents(row)` computes the amount from the row's status,
+price, interval and quantity, so recurring revenue has one definition, which
+is billing's. Without the two hooks the pages throw an `Error` that names
+the hook to pass.
+
+`authorize` connects the package to the package that signs people in. The
+package passes the hook a `MetricsSaasAction` and allows the action only
+when the hook returns `true`. The `saas` app keeps one row for each action
+in `app/shared/guard.ts`, and `@elements/auth` checks the signed-in user's
+roles. `FINANCE` is the app's list of role names, `["employee", "finance"]`.
+
+```ts app/shared/guard.ts
+import * as auth from "@elements/auth";
+import { MetricsSaasAction } from "@elements/metrics-saas/models";
+import { FINANCE } from "./access";
+
+const SAAS_METRICS: Record<MetricsSaasAction, string[]> = {
+  [MetricsSaasAction.Read]: FINANCE,
+};
+
+/** @server */
+export function authorizeMetricsSaas(action: MetricsSaasAction): boolean {
+  auth.requireRoles(SAAS_METRICS[action]);
+
+  return true;
+}
+```
+
+## Tables
+
+The package has no table, no migration and no Postgres enum. It writes no
+rows.
+
+## Enums
+
+`MetricStatus` holds the three statuses the metrics compare a row's `status`
+with: `Trialing = "trialing"`, `Active = "active"` and
+`PastDue = "pastDue"`. A row with any other status is a subscription that is
+not running. `MetricsSaasAction` is the enum of actions, below.
+
+## Definitions
+
+MRR is monthly recurring revenue. The package computes the MRR of a day
+from the rows the two hooks return.
+
+- From the day the subscriptions were read on, the MRR of a subscription is
+  the `recurringCents` of its row from the `subscriptions` hook.
+  `loadHistory()` reads the rows at the moment it is called, so today's MRR is
+  the sum of those amounts.
+- On an earlier day, the MRR of a subscription is the `recurringCents` of its
+  last row of history on or before that day. A change of price or quantity is
+  an expansion or a contraction in the month of the row that records it, and
+  the months before that row keep their numbers.
+- A subscription with no row of history by a day adds nothing on that day.
+- A row whose `currency` is not the `currency` option adds nothing.
+- A `pastDue` subscription counts in MRR when its `recurringCents` is above
+  zero, and is listed as revenue at risk.
+
+## Configuration
+
+"Integration" above has the `configure` call as an app writes it, the routes
+and the config keys. The types of the call are below.
 
 ```ts
 function configure(opts?: MetricsSaasOptions, hooks?: MetricsSaasHooks): void;
@@ -113,15 +253,8 @@ mixes two currencies.
 The package waits for each hook, so a hook can query the database.
 
 `authorize` is given a `MetricsSaasAction` and must return `true` to allow the
-current session:
-
-```ts
-authorize: (action) => {
-  requireFinance();
-
-  return true;
-},
-```
+current session. "Hooks" in "Integration" has the function the `saas` app
+passes.
 
 When the hook returns nothing, `false` or any other value, and when the app
 passes no `authorize`, the `load` function of each page throws a
@@ -174,44 +307,31 @@ customer's plan, such as "Team plan, $99 a month × 3". No number is computed
 from them. `loadHistory()` throws an `Error` that names the function to pass
 when the app passed no `subscriptions` or no `subscriptionChanges`.
 
-## Actions
+## Permissions
 
 | Action | Allows | Functions that pass it |
 |---|---|---|
 | `MetricsSaasAction.Read` | Open the overview page and the month page and read every number on them. | The `load` function of each page: `overview`, `month` |
 
-The functions in the next two sections do not call `authorize`. They take
+The functions under "Exports" do not call `authorize`. They take
 plain arguments and return numbers, and the app decides who calls them.
 
-## How MRR is computed
+## Exports
 
-- From the day the subscriptions were read on, the MRR of a subscription is
-  the `recurringCents` of its row from the `subscriptions` hook.
-  `loadHistory()` reads the rows at the moment it is called, so today's MRR is
-  the sum of those amounts.
-- On an earlier day, the MRR of a subscription is the `recurringCents` of its
-  last row of history on or before that day. A change of price or quantity is
-  an expansion or a contraction in the month of the row that records it, and
-  the months before that row keep their numbers.
-- A subscription with no row of history by a day adds nothing on that day.
-- A row whose `currency` is not the `currency` option adds nothing.
-- A `pastDue` subscription counts in MRR when its `recurringCents` is above
-  zero, and is listed as revenue at risk.
-
-## Functions that call the hooks
+### Services
 
 Every function has the `@server` build tag. A day or month left out is
 today's.
 
 | Function | Result |
 |---|---|
-| `loadHistory(): History` | Calls the `subscriptions` hook and the `subscriptionChanges` hook once each and arranges the rows for the functions of the next section, with the `currency` option and the moment of the read. A page or a function that needs several numbers calls it once and passes the result on. |
+| `loadHistory(): History` | Calls the `subscriptions` hook and the `subscriptionChanges` hook once each and arranges the rows for the functions under "Calculations", with the `currency` option and the moment of the read. A page or a function that needs several numbers calls it once and passes the result on. |
 | `mrrByMonth(months = 12, asOf?: Day): MrrMovements[]` | The movements of each of the last months, the oldest first, ending with the month of `asOf`. |
 | `failedPayments(asOf?: Day): FailedPayments` | The subscriptions whose status is `pastDue` now, each with its MRR, and `atRiskCents`, the sum. |
 | `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. `trialConversionRate.value` is null while no trial has ended in the month of `asOf`. `revenueAtRisk.previous` is null, because revenue at risk is computed from the status a subscription has now. |
 | `today(): Day` | Today as a UTC day. |
 
-## Functions over plain arrays
+### Calculations
 
 These functions read no database, no hook and no clock, so a test passes
 arrays written in the test file. `historyOf` takes
@@ -249,7 +369,7 @@ lastDayOf(month: Month): Day;
 
 | Function | Result |
 |---|---|
-| `mrrOf` | MRR when the day `asOf` ends, as "How MRR is computed" says. |
+| `mrrOf` | MRR when the day `asOf` ends, as "Definitions" says. |
 | `mrrMovementsOf` | The change of MRR in the month, in five groups. Each customer's MRR on the last day of the month before is compared with the customer's MRR on the last day of the month, or on `asOf` when that day comes first. `new`: zero before, and the customer never paid before the month. `reactivation`: zero before, and the customer paid in an earlier month. `churned`: zero after. `expansion` and `contraction`: above zero both times, higher or lower after. `endCents = startCents + newCents + expansionCents + reactivationCents - contractionCents - churnedCents` exactly. `customers` lists every customer whose MRR changed, the largest change first, and customers with the same change in the order of their ids. |
 | `totalsOf` | The numbers of a month's movements without `customers`: what a chart reads. |
 | `movementPageOf` | One page of 25 of a month's `customers`, all of them or those of one movement. A page past the last page is the last page. `pageOf` does the same for any list that is already in order. |
@@ -292,7 +412,7 @@ The types `Records`, `MetricSubscription`, `MetricChange`, `MetricStatus`,
 `@elements/metrics-saas/pages/overview` and
 `@elements/metrics-saas/pages/month`.
 
-## Pages and templates
+## Pages
 
 The package has no router and no `<html>` page. Each page is one folder under
 `src/pages` with two files. `index.ts` exports the page's data type and a
@@ -335,41 +455,9 @@ table of customers shows one page (`?page=`) and has a filter by movement
 them has cents. The current month has no button for a next month and ends
 today.
 
-The two files of an app page:
+"Routes" in "Integration" has the two files of an app page.
 
-```ts app/pages/metrics-month/index.ts
-import { Request, Response } from "@elements/app";
-import load from "@elements/metrics-saas/pages/month";
-import html from "./template";
-
-export default function route(req: Request, res: Response) {
-  return new html({
-    data: load(req, res),
-  });
-}
-```
-
-```ehtml app/pages/metrics-month/template.ehtml
-import type { MonthData } from "@elements/metrics-saas/pages/month";
-import { Month } from "@elements/metrics-saas/pages/month/template";
-import { SiteLayout } from "#app/shared/templates/site-layout";
-
-<html lang="en" (
-  data: MonthData,
-)>
-  <head>
-    <title>{data.title}</title>
-  </head>
-  <body>
-    <SiteLayout>
-      <Month {data} />
-    </SiteLayout>
-  </body>
-</html>
-```
-
-The overview page is composed the same way, with
-`@elements/metrics-saas/pages/overview` and `<Overview {data} />`.
+## Templates
 
 `<Overview>` is built from smaller templates. An app places one on its own
 page and passes the result of the function named in the table:

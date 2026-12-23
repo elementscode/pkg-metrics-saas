@@ -1,5 +1,6 @@
 {
   name: "@elements/metrics-saas",
+  description: "Subscription metrics: monthly recurring revenue and its movements by month, churn, net revenue retention, lifetime value, trials and revenue at risk, on two pages.",
   version: "0.1.0",
 
   package: {
