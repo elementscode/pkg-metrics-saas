@@ -21,7 +21,7 @@ is 5%.
 
 ## Integration
 
-Each block below is copied from the `saas` reference app, where the build
+Each block below is copied from the `saas` scaffold, where the build
 type checks it.
 
 ### Install
@@ -31,7 +31,7 @@ elements install @elements/metrics-saas
 ```
 
 The package has no table and reads every subscription through two hooks, so
-the app also needs a package that stores subscriptions. The `saas` app
+the app also needs a package that stores subscriptions. The `saas` scaffold
 installs `@elements/billing`.
 
 ### Config Keys
@@ -162,7 +162,7 @@ the hook to pass.
 
 `authorize` connects the package to the package that signs people in. The
 package passes the hook a `MetricsSaasAction` and allows the action only
-when the hook returns `true`. The `saas` app keeps one row for each action
+when the hook returns `true`. The `saas` scaffold keeps one row for each action
 in `app/shared/guard.ts`, and `@elements/auth` checks the signed-in user's
 roles. `FINANCE` is the app's list of role names, `["employee", "finance"]`.
 
@@ -253,7 +253,7 @@ mixes two currencies.
 The package waits for each hook, so a hook can query the database.
 
 `authorize` is given a `MetricsSaasAction` and must return `true` to allow the
-current session. "Hooks" in "Integration" has the function the `saas` app
+current session. "Hooks" in "Integration" has the function the `saas` scaffold
 passes.
 
 When the hook returns nothing, `false` or any other value, and when the app
