@@ -140,7 +140,7 @@ export function trials(month: Month = monthOf(today())): Trials {
 }
 
 /**
- * Revenue at risk: the past_due subscriptions and their MRR.
+ * Revenue at risk: the pastDue subscriptions and their MRR.
  *
  * @server
  */

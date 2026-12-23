@@ -265,7 +265,7 @@ export interface PastDue {
   monthlyCents: number;
 }
 
-/** Revenue at risk: the subscriptions whose status is past_due and the sum of their MRR. */
+/** Revenue at risk: the subscriptions whose status is pastDue and the sum of their MRR. */
 export interface FailedPayments {
   asOf: Day;
   atRiskCents: number;
