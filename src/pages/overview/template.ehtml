@@ -90,7 +90,7 @@ function openMonth(data: OverviewData, month: string): void {
       <p class="lede">Recurring revenue as of {dayName(data.overview.asOf)}.</p>
     </header>
 
-    <div class="saas-metrics-stats">
+    <div class="stat-cards">
       <StatCard
         label="MRR"
         value={money(data.overview.mrr.value, data.overview.currency)}
