@@ -6,7 +6,7 @@
     peerDependencies: {
       "@elements/app": ">=0.34.0",
       "@elements/billing": ">=0.1.0",
-      "@elements/ui": ">=0.29.0",
+      "@elements/ui": ">=0.30.0",
     },
 
     local: ["@elements/*"],
