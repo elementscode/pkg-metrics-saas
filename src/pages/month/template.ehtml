@@ -1,38 +1,52 @@
 import "./style.css";
 import type { MonthData } from "./index";
-import { Empty } from "@elements/ui/empty";
+import { Badge } from "@elements/ui/badge";
+import { Button, ButtonLink } from "@elements/ui/button";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
 import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { count, money, moneyWithCents, monthDay, monthLong, percent, plansHeld } from "../../format";
-import { CustomerMovement, MovementKind } from "../../models";
+import { TableFrame } from "@elements/ui/table-frame";
+import { ToolbarForm } from "@elements/ui/toolbar";
+import {
+  count,
+  kindLook,
+  kindName,
+  money,
+  moneyWithCents,
+  monthDay,
+  monthLong,
+  percent,
+  plansHeld,
+} from "../../format";
 
-/* The five movements in the order of the equation, each with the heading
-   of its table. */
-const KINDS: { kind: MovementKind; title: string }[] = [
-  { kind: "new", title: "New customers" },
-  { kind: "expansion", title: "Expansion" },
-  { kind: "reactivation", title: "Reactivated" },
-  { kind: "contraction", title: "Contraction" },
-  { kind: "churned", title: "Churned" },
+/* The choices of the movement filter, in the order of the equation. */
+const KIND_OPTIONS = [
+  { value: "", label: "All movements" },
+  { value: "new", label: "New customers" },
+  { value: "expansion", label: "Expansion" },
+  { value: "reactivation", label: "Reactivated" },
+  { value: "contraction", label: "Contraction" },
+  { value: "churned", label: "Churned" },
 ];
 
-/* One movement's table: its heading and its customers, the largest change
-   first, which is the order mrrMovementsOf returns. */
-interface Group {
-  kind: MovementKind;
-  title: string;
-  customers: CustomerMovement[];
+function monthUrl(data: MonthData): string {
+  return `${data.path}/months/${data.month}`;
 }
 
-function groups(data: MonthData): Group[] {
-  return KINDS.map((each) => ({
-    ...each,
-    customers: data.movements.customers.filter((customer) => customer.kind === each.kind),
-  })).filter((each) => each.customers.length > 0);
-}
+/* The address of a page of the table, with the movement filter kept. */
+function pageUrl(data: MonthData, page: number): string {
+  const query: string[] = [];
 
-function customersOf(data: MonthData, kind: MovementKind): number {
-  return data.movements.customers.filter((each) => each.kind === kind).length;
+  if (data.kind !== "") {
+    query.push(`kind=${data.kind}`);
+  }
+
+  if (page > 1) {
+    query.push(`page=${page}`);
+  }
+
+  return query.length > 0 ? `${monthUrl(data)}?${query.join("&")}` : monthUrl(data);
 }
 
 function people(value: number): string {
@@ -133,75 +147,79 @@ function rates(data: MonthData): Rate[] {
 
 /**
  * The whole content of the page of one month: where the page is and the way
- * back, the movement of MRR as an equation, one table of customers for each
- * movement, and the month's trials and rates. data is what the page's load
- * function returns.
+ * back, the movement of MRR as an equation, one page of the customers whose
+ * MRR changed, with a filter by movement, and the month's trials and rates.
+ * data is what the page's load function returns.
  */
 <Month (
   data: MonthData,
 )>
-  <div class="saas-metrics saas-metrics-month stack is-xl">
-    <div class="stack is-md">
-      <a class="link-muted saas-metrics-month-back" href={data.path}>← Metrics</a>
+  <div class="metrics-saas metrics-saas-month stack is-xl">
+    <PageHeader
+      title={data.title}
+      description="What moved recurring revenue this month."
+      backHref={data.path}
+      backText="Metrics"
+    >
+      <ButtonLink e:if={data.previousMonth !== null} slot="actions" variant="outline" rel="prev"
+                  href={`${data.path}/months/${data.previousMonth}`}>← {monthLong(data.previousMonth ?? "")}</ButtonLink>
+      <ButtonLink e:if={data.nextMonth !== null} slot="actions" variant="outline" rel="next"
+                  href={`${data.path}/months/${data.nextMonth}`}>{monthLong(data.nextMonth ?? "")} →</ButtonLink>
+    </PageHeader>
 
-      <header class="cluster is-lg justify-between items-end">
-        <div class="stack is-xs">
-          <h1>{monthLong(data.month)}</h1>
-          <p class="lede">What moved recurring revenue this month.</p>
-        </div>
-
-        <nav class="cluster is-lg" aria-label="Months">
-          <a e:if={data.previousMonth !== null} class="link-action" rel="prev"
-             href={`${data.path}/months/${data.previousMonth}`}>← {monthLong(data.previousMonth ?? "")}</a>
-          <a e:if={data.nextMonth !== null} class="link-action" rel="next"
-             href={`${data.path}/months/${data.nextMonth}`}>{monthLong(data.nextMonth ?? "")} →</a>
-        </nav>
-      </header>
-    </div>
-
-    <div class="saas-metrics-equation">
+    <div class="metrics-saas-equation">
       <StatCard size="sm" label="Start of month" value={amounts(data)(data.movements.startCents)}
                 note={people(data.movements.startCustomers)} />
       <StatCard size="sm" label="+ New" value={amounts(data)(data.movements.newCents)}
                 note={people(data.movements.newCustomers)} />
       <StatCard size="sm" label="+ Expansion" value={amounts(data)(data.movements.expansionCents)}
-                note={people(customersOf(data, "expansion"))} />
+                note={people(data.movements.expandedCustomers)} />
       <StatCard size="sm" label="+ Reactivation" value={amounts(data)(data.movements.reactivationCents)}
                 note={people(data.movements.reactivatedCustomers)} />
       <StatCard size="sm" label={"\u2212 Contraction"} value={amounts(data)(data.movements.contractionCents)}
-                note={people(customersOf(data, "contraction"))} />
+                note={people(data.movements.contractedCustomers)} />
       <StatCard size="sm" label={"\u2212 Churned"} value={amounts(data)(data.movements.churnedCents)}
                 note={people(data.movements.churnedCustomers)} />
       <StatCard size="sm" label={endLabel(data)} value={amounts(data)(data.movements.endCents)}
                 note={people(data.movements.endCustomers)} />
     </div>
 
-    <Empty e:if={data.movements.customers.length === 0} variant="outline" class="flex-none"
-           title="No customer's recurring revenue changed this month."
-           description="A customer appears here when they start, change or cancel a subscription." />
+    <TableFrame
+      page={data.moved.page}
+      pageSize={data.moved.pageSize}
+      total={data.moved.total}
+      href={(page: number) => pageUrl(data, page)}
+      filtered={data.kind !== ""}
+      emptyTitle="No customer's recurring revenue changed this month."
+      emptyDescription="A customer appears here when they start, change or cancel a subscription."
+      filteredTitle="No customer had this movement this month."
+    >
+      <ToolbarForm slot="toolbar" action={monthUrl(data)} label="Filter movements" summary={people(data.moved.total)}>
+        <NativeSelect name="kind" value={data.kind} options={KIND_OPTIONS} aria-label="Movement" />
+        <Button slot="actions" type="submit">Filter</Button>
+      </ToolbarForm>
 
-    <section e:for={group of groups(data)} e:key={(group) => group.kind} class="stack is-md">
-      <h2>{group.title} <span class="saas-metrics-month-count">{count(group.customers.length)}</span></h2>
-
-      <Table label={group.title}>
+      <Table label="Customers whose recurring revenue changed">
         <table>
           <thead>
             <tr>
               <TableHead>Customer</TableHead>
               <TableHead>Email</TableHead>
+              <TableHead>Movement</TableHead>
               <TableHead>Start of month</TableHead>
               <TableHead>End of month</TableHead>
               <TableHead align="end">Change in MRR</TableHead>
             </tr>
           </thead>
           <tbody>
-            <tr e:for={each of group.customers} e:key={(each) => each.customerId}>
+            <tr e:for={each of data.moved.rows} e:key={(each) => each.customerId}>
               <TableCell>
                 <a e:if={data.customerPath !== ""} class="link-action"
                    href={`${data.customerPath}/${each.customerId}`}>{each.customerName || each.customerEmail || each.customerId}</a>
                 <span e:else>{each.customerName || each.customerEmail || each.customerId}</span>
               </TableCell>
               <TableCell>{each.customerEmail}</TableCell>
+              <TableCell><Badge variant={kindLook(each.kind)}>{kindName(each.kind)}</Badge></TableCell>
               <TableCell>{plansHeld(each.before, data.currency)}</TableCell>
               <TableCell>{plansHeld(each.after, data.currency)}</TableCell>
               <TableCell align="end">{change(data, each.changeCents)}</TableCell>
@@ -209,11 +227,9 @@ function rates(data: MonthData): Rate[] {
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
 
-    <section class="stack is-md">
-      <h2>Trials and rates</h2>
-
+    <TableFrame title="Trials and rates">
       <Table label="Trials and rates of the month" wrap>
         <table>
           <thead>
@@ -232,6 +248,6 @@ function rates(data: MonthData): Rate[] {
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
   </div>
 </Month>

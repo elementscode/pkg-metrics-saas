@@ -1,7 +1,7 @@
 import type { ChartConfig } from "@elements/ui/chart";
 import { BarChart } from "@elements/ui/chart-bar";
 import { monthName } from "../../format";
-import { MrrMovements } from "../../models";
+import { MrrTotals } from "../../models";
 
 /* What adds to MRR is drawn above zero and what takes from it below. */
 const CONFIG: ChartConfig = {
@@ -24,7 +24,7 @@ interface Bar {
   churned: number;
 }
 
-function bars(months: MrrMovements[]): Bar[] {
+function bars(months: MrrTotals[]): Bar[] {
   return months.map((each) => ({
     month: monthName(each.month),
     added: each.newCents / 100,
@@ -60,12 +60,12 @@ function whole(currency: string): Intl.NumberFormat {
  * that month's detail.
  */
 <MovementsChart (
-  months: MrrMovements[],
+  months: MrrTotals[],
   onMonth: (month: string) => unknown = () => {},
   currency: string = "USD",
 )>
   <BarChart
-    class="saas-metrics-movements-chart"
+    class="metrics-saas-movements-chart"
     data={bars(months)}
     config={CONFIG}
     x="month"

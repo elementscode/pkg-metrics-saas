@@ -1,11 +1,10 @@
 {
-  name: "@elements/saas-metrics",
+  name: "@elements/metrics-saas",
   version: "0.1.0",
 
   package: {
     peerDependencies: {
       "@elements/app": ">=0.34.0",
-      "@elements/billing": ">=0.1.0",
       "@elements/ui": ">=0.30.0",
     },
 
@@ -30,7 +29,7 @@
   },
 
   database: {
-    name: "saasmetrics",
+    name: "metricssaas",
     host: env("DB_HOST", "127.0.0.1"),
     port: env("DB_PORT", 5433),
     user: env("DB_USER", "postgres"),

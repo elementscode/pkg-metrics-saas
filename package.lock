@@ -10,13 +10,7 @@
       {
         "kind": "peerDependency",
         "packageLocal": true,
-        "spec": "@elements/billing@>=0.1.0",
-        "uri": "local://@elements/billing"
-      },
-      {
-        "kind": "peerDependency",
-        "packageLocal": true,
-        "spec": "@elements/ui@>=0.29.0",
+        "spec": "@elements/ui@>=0.30.0",
         "uri": "local://@elements/ui"
       },
       {
@@ -331,23 +325,6 @@
       {
         "spec": "ws@^8.21.3",
         "uri": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz"
-      }
-    ]
-  },
-  {
-    "uri": "local://@elements/billing",
-    "name": "@elements/billing",
-    "version": "0.1.0",
-    "edges": [
-      {
-        "kind": "peerDependency",
-        "spec": "@elements/app@>=0.34.0",
-        "uri": "local://@elements/app"
-      },
-      {
-        "kind": "peerDependency",
-        "spec": "@elements/ui@>=0.29.0",
-        "uri": "local://@elements/ui"
       }
     ]
   },

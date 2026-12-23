@@ -1,7 +1,7 @@
 import type { ChartConfig } from "@elements/ui/chart";
 import { BarChart } from "@elements/ui/chart-bar";
 import { monthName } from "../../format";
-import { MrrMovements } from "../../models";
+import { MrrTotals } from "../../models";
 
 const CONFIG: ChartConfig = {
   customers: { label: "Paying customers", color: "var(--chart-2)" },
@@ -12,7 +12,7 @@ interface Bar {
   customers: number;
 }
 
-function bars(months: MrrMovements[]): Bar[] {
+function bars(months: MrrTotals[]): Bar[] {
   return months.map((each) => ({ month: monthName(each.month), customers: each.endCustomers }));
 }
 
@@ -24,11 +24,11 @@ function bars(months: MrrMovements[]): Bar[] {
  * that month's detail.
  */
 <CustomersChart (
-  months: MrrMovements[],
+  months: MrrTotals[],
   onMonth: (month: string) => unknown = () => {},
 )>
   <BarChart
-    class="saas-metrics-customers-chart"
+    class="metrics-saas-customers-chart"
     data={bars(months)}
     config={CONFIG}
     x="month"

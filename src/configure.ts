@@ -1,40 +1,62 @@
 import { ForbiddenError } from "@elements/app";
-import { SaasMetricsAction } from "./models";
+import { MetricChange, MetricSubscription, MetricsSaasAction } from "./models";
 
 /**
- * Plain values from the app's config.jsoc, passed as `config.saasMetrics`.
+ * Plain values from the app's config.jsoc, passed as `config.metricsSaas`.
  */
-export interface SaasMetricsOptions {
+export interface MetricsSaasOptions {
   /** The path the app routes the overview page at. Links in the pages start with it. */
   path?: string;
 
   /**
-   * Where the app shows one billing customer, such as "/billing/customers".
-   * When set, a customer's name on the month page links to
+   * Where the app shows one customer, such as "/billing/customers". When
+   * set, a customer's name on the month page links to
    * `${customerPath}/${customerId}`. Left out, the name is plain text.
    */
   customerPath?: string;
+
+  /**
+   * The currency every amount is in and is written in. A subscription
+   * priced in another currency adds nothing to a sum of money.
+   */
+  currency?: string;
 }
 
 /** Functions the app passes to the metrics. */
-export interface SaasMetricsHooks {
+export interface MetricsSaasHooks {
   /**
    * Decides whether the current session may take an action. It is given
    * the action and returns true to allow it. Any other answer refuses:
    * nothing, false, or a thrown error. Each page's load calls it first with
-   * `SaasMetricsAction.Read`. With no `authorize` passed, it refuses.
+   * `MetricsSaasAction.Read`. With no `authorize` passed, it refuses.
    */
-  authorize?: (action: SaasMetricsAction) => boolean | Promise<boolean>;
+  authorize?: (action: MetricsSaasAction) => boolean | Promise<boolean>;
+
+  /**
+   * Returns every subscription as it is now, each with what it adds to
+   * recurring revenue per month now. The package has no table of its own
+   * and reads every subscription from this function.
+   */
+  subscriptions?: () => MetricSubscription[] | Promise<MetricSubscription[]>;
+
+  /**
+   * Returns every row of the subscriptions' history: one row for each
+   * subscription when it was added and one each time its status, price or
+   * quantity changed, each with what the subscription added to recurring
+   * revenue per month from then on. A past month is told from these rows.
+   */
+  subscriptionChanges?: () => MetricChange[] | Promise<MetricChange[]>;
 }
 
-const DEFAULTS: Required<SaasMetricsOptions> = {
+const DEFAULTS: Required<MetricsSaasOptions> = {
   path: "/metrics",
   customerPath: "",
+  currency: "USD",
 };
 
-let options: Required<SaasMetricsOptions> = DEFAULTS;
+let options: Required<MetricsSaasOptions> = DEFAULTS;
 
-let hooks: SaasMetricsHooks = {};
+let hooks: MetricsSaasHooks = {};
 
 /**
  * Sets the options and hooks. Call it in the app's setup/packages.ts, which
@@ -42,30 +64,14 @@ let hooks: SaasMetricsHooks = {};
  *
  * @server
  */
-export function configure(opts?: SaasMetricsOptions, fns?: SaasMetricsHooks): void {
+export function configure(opts?: MetricsSaasOptions, fns?: MetricsSaasHooks): void {
   options = { ...DEFAULTS, ...opts };
   hooks = { ...fns };
 }
 
 /** @server */
-export function saasMetricsOptions(): Required<SaasMetricsOptions> {
+export function metricsSaasOptions(): Required<MetricsSaasOptions> {
   return options;
-}
-
-/**
- * Returns the value of a hook that may be async. A hook the app passes can
- * query the database, and the build then makes it async. The build awaits
- * this call, so the functions that call hooks are written like the rest of
- * the package, without `await`.
- *
- * @redirect to=settleAsync
- */
-export function settle<T>(value: T | Promise<T>): T {
-  return value as T;
-}
-
-export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
-  return await value;
 }
 
 /**
@@ -73,15 +79,63 @@ export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
  * missing hook, and a hook that returns nothing, false or any other value,
  * refuses with a ForbiddenError. An error the hook throws passes through
  * unchanged. The hook's answer is waited for, so a hook that reads the
- * user's roles from the database refuses before anything is loaded or
- * written.
+ * user's roles from the database refuses before anything is loaded.
  *
  * @server
+ * @redirect to=authorizeAsync
  */
-export function authorize(action: SaasMetricsAction): void {
-  if (settle(hooks.authorize?.(action)) !== true) {
+export function authorize(action: MetricsSaasAction): void {
+  throw new Error("@elements/metrics-saas: authorize() is called through authorizeAsync().");
+}
+
+/** @server */
+export async function authorizeAsync(action: MetricsSaasAction): Promise<void> {
+  if (!hooks.authorize) {
     throw new ForbiddenError(
-      "@elements/saas-metrics: pass an authorize function to saasMetrics.configure() to allow access.",
+      "@elements/metrics-saas: pass an authorize function to metricsSaas.configure() to allow access.",
     );
   }
+
+  if ((await hooks.authorize(action)) !== true) {
+    throw new ForbiddenError();
+  }
+}
+
+/**
+ * Every subscription as it is now, from the app's `subscriptions` hook.
+ *
+ * @server
+ * @redirect to=subscriptionRowsAsync
+ */
+export function subscriptionRows(): MetricSubscription[] {
+  throw new Error("@elements/metrics-saas: subscriptionRows() is called through subscriptionRowsAsync().");
+}
+
+/** @server */
+export async function subscriptionRowsAsync(): Promise<MetricSubscription[]> {
+  if (!hooks.subscriptions) {
+    throw new Error("@elements/metrics-saas: pass a subscriptions function to metricsSaas.configure().");
+  }
+
+  return await hooks.subscriptions();
+}
+
+/**
+ * Every row of the subscriptions' history, from the app's
+ * `subscriptionChanges` hook.
+ *
+ * @server
+ * @redirect to=changeRowsAsync
+ */
+export function changeRows(): MetricChange[] {
+  throw new Error("@elements/metrics-saas: changeRows() is called through changeRowsAsync().");
+}
+
+/** @server */
+export async function changeRowsAsync(): Promise<MetricChange[]> {
+  if (!hooks.subscriptionChanges) {
+    throw new Error("@elements/metrics-saas: pass a subscriptionChanges function to metricsSaas.configure().");
+  }
+
+  return await hooks.subscriptionChanges();
 }

@@ -1,8 +1,10 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
 /* Rules go in the templates layer, so an app's overrides layer restyles
    them without editing the package. Only @elements/ui tokens are used. */
 @layer templates {
   /* The movements chart beside the customers chart. */
-  .saas-metrics-panels {
+  .metrics-saas-panels {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     gap: var(--space-8);
@@ -10,12 +12,12 @@
   }
 
   /* Every chart on the page opens a month on a click. */
-  .saas-metrics .chart {
+  .metrics-saas .chart {
     cursor: pointer;
   }
 
   @media (max-width: 60rem) {
-    .saas-metrics-panels {
+    .metrics-saas-panels {
       grid-template-columns: minmax(0, 1fr);
     }
   }

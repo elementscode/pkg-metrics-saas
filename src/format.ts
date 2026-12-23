@@ -148,6 +148,20 @@ export function changeTone(stat: Stat, higherIsBetter: boolean = true): "good" |
   return stat.change > 0 === higherIsBetter ? "good" : "bad";
 }
 
+/** The Badge variant a movement is drawn with: what adds is success, what takes away is not. */
+export function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
+  switch (kind) {
+    case "churned":
+      return "danger";
+
+    case "contraction":
+      return "warning";
+
+    default:
+      return "success";
+  }
+}
+
 /** A movement kind as a word for a table. */
 export function kindName(kind: MovementKind): string {
   switch (kind) {

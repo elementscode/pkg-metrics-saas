@@ -1,80 +1,67 @@
 import { Request, Response, test, equal } from "@elements/app";
-import {
-  PriceInterval,
-  SubscriptionStatus,
-  monthlyRecurringRevenue,
-  recordPayment,
-  upsertCustomer,
-  upsertPrice,
-  upsertProduct,
-  upsertSubscription,
-} from "@elements/billing";
 import { configure } from "./configure";
-import { SaasMetricsAction } from "./models";
+import { at, change, subscription, trialing } from "./fixtures";
+import { MetricChange, MetricStatus, MetricSubscription, MetricsSaasAction } from "./models";
 import loadMonth from "./pages/month";
 import { Month as MonthPage } from "./pages/month/template";
 import loadOverview from "./pages/overview";
 import { Overview as OverviewPage } from "./pages/overview/template";
-import { arpuOf, mrrMovementsOf, mrrOf, trialsOf } from "./metrics";
-import { loadHistory, overview, today } from "./services";
 
 /* A page's load function is given a response. The pages do not use it. */
 const RES = {} as Response;
 
-/**
- * Writes one customer to billing with a $250 a month subscription that
- * paid on a day, through the functions billing exports.
- */
-async function paying(name: string, day: string, status: SubscriptionStatus = SubscriptionStatus.Active): Promise<void> {
-  const product = upsertProduct({ name: "Team plan", vendor: "testpay", vendorId: "prod_team" });
+function request(query: Record<string, string> = {}, params: Record<string, string> = {}): Request {
+  return { query, params } as unknown as Request;
+}
 
-  const price = upsertPrice({
-    productId: product.id,
-    amountCents: 25000,
-    interval: PriceInterval.Month,
-    vendor: "testpay",
-    vendorId: "price_team",
+/* The rows the app's hooks return in a test. */
+interface Rows {
+  subscriptions: MetricSubscription[];
+  changes: MetricChange[];
+}
+
+/* Sets the package up as an app would, with hooks that return the rows. */
+function serve(rows: Rows, options: { path?: string; customerPath?: string } = {}): void {
+  configure(options, {
+    authorize: () => true,
+    subscriptions: () => rows.subscriptions,
+    subscriptionChanges: () => rows.changes,
   });
+}
 
-  const customer = upsertCustomer({ name, email: `${name}@example.test`, vendor: "testpay", vendorId: `cus_${name}` });
+/* One customer with a $250 a month subscription that has paid from a day. */
+function paying(rows: Rows, name: string, day: string, fields: Partial<MetricSubscription> = {}): void {
+  const quantity = fields.quantity ?? 1;
 
-  const subscription = await upsertSubscription({
-    customerId: customer.id,
-    priceId: price.id,
-    status,
-    vendor: "testpay",
-    vendorId: `sub_${name}`,
-  });
+  rows.subscriptions.push(
+    subscription(name, {
+      customerName: name,
+      amountCents: 25000,
+      startedAt: at(day),
+      recurringCents: 25000 * quantity,
+      ...fields,
+    }),
+  );
 
-  await recordPayment({
-    vendor: "testpay",
-    vendorId: `pay_${name}`,
-    customerId: customer.id,
-    subscriptionId: subscription.id,
-    occurredAt: new Date(`${day}T12:00:00Z`),
-    grossCents: 25000,
-  });
+  rows.changes.push(change(name, day, 25000 * quantity, { amountCents: 25000, quantity }));
+}
+
+/* What the call throws, or null when it throws nothing. */
+async function thrown(call: () => unknown): Promise<Error | null> {
+  try {
+    await call();
+  } catch (error) {
+    return error as Error;
+  }
+
+  return null;
 }
 
 /* The tests are nested in one block so they run one after another: they
    share the hooks that configure() sets. */
-test("saas-metrics", () => {
-  test("the overview page's load refuses when the app passed no authorize hook", () => {
-    configure();
-
-    let message = "";
-
-    try {
-      loadOverview({} as Request, RES);
-    } catch (error) {
-      message = (error as Error).message;
-    }
-
-    equal(message.includes("pass an authorize function"), true);
-  });
-
-  test("the overview page's load passes SaasMetricsAction.Read and stops when the hook throws", () => {
-    const asked: SaasMetricsAction[] = [];
+test("metrics-saas", () => {
+  test("the overview page's load passes MetricsSaasAction.Read and stops when the hook throws", async () => {
+    const asked: MetricsSaasAction[] = [];
 
     configure({}, {
       authorize: (action) => {
@@ -84,305 +71,220 @@ test("saas-metrics", () => {
       },
     });
 
-    let message = "";
-
-    try {
-      loadOverview({} as Request, RES);
-    } catch (error) {
-      message = (error as Error).message;
-    }
-
-    equal(message, "refused");
-    equal(asked, [SaasMetricsAction.Read]);
+    equal((await thrown(() => loadOverview(request(), RES)))?.message, "refused");
+    equal(asked, [MetricsSaasAction.Read]);
   });
 
-  test("MRR today and billing's monthlyRecurringRevenue() are the same number for paying subscriptions", async () => {
-    const product = upsertProduct({ name: "Team plan" });
-    const yearly = upsertPrice({ productId: product.id, amountCents: 10000, interval: PriceInterval.Year });
-    const now = new Date();
+  test("the month page's load asks for MetricsSaasAction.Read before it reads the month", async () => {
+    const asked: MetricsSaasAction[] = [];
 
-    for (const quantity of [1, 2]) {
-      const customer = upsertCustomer({ name: `yearly ${quantity}` });
+    configure({}, {
+      authorize: (action) => {
+        asked.push(action);
 
-      const subscription = await upsertSubscription({
-        customerId: customer.id,
-        priceId: yearly.id,
-        status: SubscriptionStatus.Active,
-        quantity,
-        startedAt: now,
-      });
-
-      await recordPayment({
-        vendor: "testpay",
-        vendorId: `pay_yearly_${quantity}`,
-        subscriptionId: subscription.id,
-        occurredAt: now,
-        grossCents: 10000 * quantity,
-      });
-    }
-
-    equal(monthlyRecurringRevenue().monthlyCents, 2500);
-    equal(mrrOf(loadHistory(), today()), 2500);
-  });
-
-  test("the functions read billing's records", async () => {
-    // Two customers at $250 a month: one paid in 2025, one on 2026-03-10.
-    await paying("first", "2025-11-03");
-    await paying("second", "2026-03-10", SubscriptionStatus.PastDue);
-
-    const history = loadHistory();
-
-    equal(mrrOf(history, "2026-02-28"), 25000);
-    equal(mrrOf(history, "2026-03-31"), 50000);
-    equal(arpuOf(history, "2026-03-31"), 25000);
-
-    const march = mrrMovementsOf(history, "2026-03", today());
-
-    equal(march.startCents, 25000);
-    equal(march.newCents, 25000);
-    equal(march.endCents, 50000);
-
-    const numbers = overview("2026-03-31");
-
-    equal(numbers.mrr, { value: 50000, previous: 25000, change: 25000 });
-    equal(numbers.revenueAtRisk.value, 25000);
-    equal(numbers.currency, "USD");
-  });
-
-  test("the functions read the start, trial end, quantity and end billing stores", async () => {
-    const product = upsertProduct({ name: "Team plan" });
-    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: PriceInterval.Month });
-    const customer = upsertCustomer({ name: "third", email: "third@example.test" });
-
-    // A trial from Mar 1 to Mar 15 for two, paid on Mar 15, canceled on
-    // Apr 2 at the end of its period, ended Apr 15.
-    const subscription = await upsertSubscription({
-      customerId: customer.id,
-      priceId: price.id,
-      status: SubscriptionStatus.Canceled,
-      startedAt: new Date("2026-03-01T12:00:00Z"),
-      trialEndsAt: new Date("2026-03-15T12:00:00Z"),
-      quantity: 2,
-      canceledAt: new Date("2026-04-02T12:00:00Z"),
-      endedAt: new Date("2026-04-15T12:00:00Z"),
+        throw new Error("refused");
+      },
     });
 
-    await recordPayment({
-      vendor: "testpay",
-      vendorId: "pay_third",
-      customerId: customer.id,
-      subscriptionId: subscription.id,
-      occurredAt: new Date("2026-03-15T12:00:00Z"),
-      grossCents: 40000,
-    });
-
-    // Two times $250, though the payment was $400.
-    const history = loadHistory();
-
-    equal(mrrOf(history, "2026-03-31"), 50000);
-    equal(mrrOf(history, "2026-04-14"), 50000);
-    equal(mrrOf(history, "2026-04-15"), 0);
-    equal(mrrMovementsOf(history, "2026-04", today()).churnedCents, 50000);
-
-    const march = trialsOf(history, "2026-03", today());
-
-    equal(march.started, 1);
-    equal(march.converted, 1);
-    equal(march.conversionRate, 1);
+    equal((await thrown(() => loadMonth(request({}, { month: "not a month" }), RES)))?.message, "refused");
+    equal(asked, [MetricsSaasAction.Read]);
   });
 
-  test("the trial conversion card says in words that no trial has ended in the month", async () => {
-    const product = upsertProduct({ name: "Team plan" });
-    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: PriceInterval.Month });
-    const customer = upsertCustomer({ name: "fourth", email: "fourth@example.test" });
+  test("the overview page renders the numbers of its load", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
+
+    paying(rows, "first", "2025-11-03");
+    paying(rows, "second", "2025-12-10", { status: MetricStatus.PastDue });
+    serve(rows, { path: "/numbers" });
+
+    const data = loadOverview(request(), RES);
+
+    equal([data.title, data.path], ["Metrics", "/numbers"]);
+    equal(data.overview.mrr.value, 50000);
+    equal(data.overview.revenueAtRisk.value, 25000);
+    equal(data.months.length, 12);
+    equal(data.firstMonth, "2025-11");
+    equal([data.pastDue.total, data.pastDue.rows[0].customerName], [1, "second"]);
+
+    // The months are numbers for the charts, without each month's customers.
+    equal("customers" in data.months[0], false);
+    equal("customers" in data.movements, false);
+
+    const page = new OverviewPage({ data }).toHtml();
+
+    equal(page.includes("Metrics</h1>"), true);
+    equal(page.includes("$500"), true);
+    equal(page.includes("$6,000"), true);
+    equal(page.includes("Revenue at risk"), true);
+    equal(page.includes("1 past due"), true);
+    equal(page.includes("MRR by month"), true);
+    equal(page.includes("No movements this month."), true);
+    equal(page.includes("Trials running"), false);
+  });
+
+  test("the trial conversion card says in words that no trial has ended in the month", () => {
     const now = new Date();
 
-    await upsertSubscription({
-      customerId: customer.id,
-      priceId: price.id,
-      status: SubscriptionStatus.Trialing,
+    const trial = subscription("fourth", {
+      status: MetricStatus.Trialing,
       startedAt: now,
       trialEndsAt: new Date(now.getTime() + 14 * 86400000),
+      recurringCents: 0,
     });
 
-    configure({}, { authorize: () => true });
+    serve({ subscriptions: [trial], changes: [trialing("fourth", "2026-01-01", { occurredAt: now })] });
 
-    const data = loadOverview({} as Request, RES);
+    const data = loadOverview(request(), RES);
 
-    equal(data.trials.started, 1);
-    equal(data.trials.decided, 0);
-    equal(data.trials.conversionRate, null);
+    equal([data.trials.decided, data.trials.conversionRate], [0, null]);
     equal(data.overview.trialConversionRate.value, null);
+    equal([data.running.total, data.running.rows[0].subscriptionId], [1, "fourth"]);
 
     const page = new OverviewPage({ data }).toHtml();
 
     equal(page.includes("No rate yet"), true);
     equal(page.includes("No trial has ended this month"), true);
+    equal(page.includes("Trials running"), true);
+    equal(page.includes("Team plan, $100 a month"), true);
   });
 
-  test("the overview page renders the numbers of its load", async () => {
-    await paying("first", "2025-11-03");
-    await paying("second", "2025-12-10", SubscriptionStatus.PastDue);
+  test("each table of the overview shows one page, and the address names the page of each", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
+    const now = new Date();
 
-    configure({ path: "/numbers" }, { authorize: () => true });
+    // Thirty customers who started paying today, each past due.
+    for (let index = 0; index < 30; index++) {
+      const name = `c${String(index).padStart(2, "0")}`;
 
-    const data = loadOverview({} as Request, RES);
-
-    equal(data.path, "/numbers");
-    equal(data.overview.mrr.value, 50000);
-    equal(data.months.length, 12);
-    equal(data.failed.atRiskCents, 25000);
-
-    const page = new OverviewPage({ data }).toHtml();
-
-    equal(page.includes("<h1>Metrics</h1>"), true);
-    equal(page.includes("$500"), true);
-    equal(page.includes("$6,000"), true);
-    equal(page.includes("Revenue at risk"), true);
-    equal(page.includes("Past due"), true);
-    equal(page.includes("MRR by month"), true);
-  });
-
-  test("the month page's load asks for SaasMetricsAction.Read before it reads the month", () => {
-    const asked: SaasMetricsAction[] = [];
-
-    configure({}, {
-      authorize: (action) => {
-        asked.push(action);
-
-        throw new Error("refused");
-      },
-    });
-
-    let message = "";
-
-    try {
-      loadMonth({ params: { month: "not a month" } } as unknown as Request, RES);
-    } catch (error) {
-      message = (error as Error).message;
+      rows.subscriptions.push(subscription(name, { status: MetricStatus.PastDue, startedAt: now }));
+      rows.changes.push(change(name, "2026-01-01", 10000, { occurredAt: now, status: MetricStatus.PastDue }));
     }
 
-    equal(message, "refused");
-    equal(asked, [SaasMetricsAction.Read]);
+    serve(rows, { path: "/numbers" });
+
+    const first = loadOverview(request(), RES);
+
+    equal([first.moved.total, first.moved.page, first.moved.rows.length], [30, 1, 25]);
+    equal([first.pastDue.total, first.pastDue.rows.length], [30, 25]);
+    equal(first.moved.rows[0].customerId, "c00");
+
+    const second = loadOverview(request({ page: "2", pastDue: "2" }), RES);
+
+    equal([second.moved.page, second.moved.rows.length], [2, 5]);
+    equal(second.moved.rows[0].customerId, "c25");
+    equal([second.pastDue.page, second.pastDue.rows.length], [2, 5]);
+
+    // A page past the last one is the last one.
+    equal(loadOverview(request({ page: "40" }), RES).moved.page, 2);
+
+    const page = new OverviewPage({ data: second }).toHtml();
+
+    // A link of one table keeps the page of the other.
+    equal(page.includes("/numbers?pastDue=2"), true);
+    equal(page.includes("/numbers?page=2"), true);
+    equal(page.includes("Showing 26 to 30 of 30"), true);
+  });
+
+  test("the overview page's load sends a request with ?month= on to that month's page", async () => {
+    serve({ subscriptions: [], changes: [] }, { path: "/numbers" });
+
+    // A test has no browser to send anywhere, so redirect throws and its
+    // message holds the address the page asked for.
+    const sent = await thrown(() => loadOverview(request({ month: "2026-08" }), RES));
+
+    equal(sent?.message.includes("/numbers/months/2026-08"), true);
   });
 
   test("the month page's load is not found for a month that has no page", async () => {
-    await paying("first", "2025-11-03");
+    const rows: Rows = { subscriptions: [], changes: [] };
 
-    configure({}, { authorize: () => true });
+    paying(rows, "first", "2025-11-03");
+    serve(rows);
 
     const nextYear = `${new Date().getUTCFullYear() + 1}-01`;
 
-    // Not a month, a month to come, and a month before the first payment
-    // of 2025-11-03.
+    // Not a month, a month to come, and a month before the first
+    // subscription of 2025-11-03.
     for (const month of ["2026-13", "august", nextYear, "2025-10"]) {
-      let name = "";
-
-      try {
-        loadMonth({ params: { month } } as unknown as Request, RES);
-      } catch (error) {
-        name = (error as Error).name;
-      }
-
-      equal(name, "NotFoundError");
+      equal((await thrown(() => loadMonth(request({}, { month }), RES)))?.name, "NotFoundError");
     }
+  });
 
-    // The month of the first payment has a page, and nothing comes before it.
-    const first = loadMonth({ params: { month: "2025-11" } } as unknown as Request, RES);
+  test("the first month has a page, and nothing comes before it", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
 
-    equal(first.previousMonth, null);
-    equal(first.nextMonth, "2025-12");
+    paying(rows, "first", "2025-11-03");
+    serve(rows);
+
+    const first = loadMonth(request({}, { month: "2025-11" }), RES);
+
+    equal([first.previousMonth, first.nextMonth], [null, "2025-12"]);
     equal(first.movements.newCents, 25000);
   });
 
-  test("the month page says the month's name and links back to the metrics", async () => {
+  test("the month page says the month's name, links back to the metrics and lists who moved", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
+
     // "first" pays from 2025. In March 2026 "second" pays $250 for the
     // first time on Mar 10, and "third" pays for two on Mar 15.
-    await paying("first", "2025-11-03");
-    await paying("second", "2026-03-10");
+    paying(rows, "first", "2025-11-03");
+    paying(rows, "second", "2026-03-10");
+    paying(rows, "third", "2026-03-15", { quantity: 2 });
+    serve(rows, { path: "/numbers", customerPath: "/people" });
 
-    const product = upsertProduct({ name: "Team plan", vendor: "testpay", vendorId: "prod_team" });
-
-    const price = upsertPrice({
-      productId: product.id,
-      amountCents: 25000,
-      interval: PriceInterval.Month,
-      vendor: "testpay",
-      vendorId: "price_team",
-    });
-
-    const customer = upsertCustomer({ name: "third", email: "third@example.test" });
-
-    const subscription = await upsertSubscription({
-      customerId: customer.id,
-      priceId: price.id,
-      status: SubscriptionStatus.Active,
-      startedAt: new Date("2026-03-15T12:00:00Z"),
-      quantity: 2,
-    });
-
-    await recordPayment({
-      vendor: "testpay",
-      vendorId: "pay_third",
-      customerId: customer.id,
-      subscriptionId: subscription.id,
-      occurredAt: new Date("2026-03-15T12:00:00Z"),
-      grossCents: 50000,
-    });
-
-    configure({ path: "/numbers", customerPath: "/people" }, { authorize: () => true });
-
-    const data = loadMonth({ params: { month: "2026-03" } } as unknown as Request, RES);
+    const data = loadMonth(request({}, { month: "2026-03" }), RES);
     const m = data.movements;
 
-    equal(data.month, "2026-03");
-    equal(data.path, "/numbers");
-    equal(data.customerPath, "/people");
-    equal(data.previousMonth, "2026-02");
-    equal(data.nextMonth, "2026-04");
-    equal(m.endCents, m.startCents + m.newCents + m.expansionCents + m.reactivationCents - m.contractionCents - m.churnedCents);
-    equal([m.startCents, m.newCents, m.endCents], [25000, 75000, 100000]);
-    equal(m.customers.map((each) => each.customerName), ["third", "second"]);
-
-    const third = m.customers.find((each) => each.customerName === "third")!;
-
-    equal(third.kind, "new");
-    equal(third.after, [{ productName: "Team plan", amountCents: 25000, interval: PriceInterval.Month, quantity: 2 }]);
+    equal([data.title, data.month, data.path, data.customerPath], ["March 2026", "2026-03", "/numbers", "/people"]);
+    equal([data.previousMonth, data.nextMonth], ["2026-02", "2026-04"]);
+    equal([m.startCents, m.newCents, m.endCents, m.newCustomers], [25000, 75000, 100000, 2]);
+    equal("customers" in m, false);
+    equal([data.kind, data.moved.total, data.moved.page], ["", 2, 1]);
+    equal(data.moved.rows.map((each) => each.customerName), ["third", "second"]);
+    equal(data.moved.rows[0].after, [
+      { productName: "Team plan", amountCents: 25000, interval: "month", quantity: 2 },
+    ]);
 
     const page = new MonthPage({ data }).toHtml();
 
-    equal(page.includes("<h1>March 2026</h1>"), true);
+    equal(page.includes("March 2026</h1>"), true);
     equal(page.includes("What moved recurring revenue this month."), true);
     equal(page.includes("href='/numbers'"), true);
-    equal(page.includes("\u2190 Metrics"), true);
     equal(page.includes("href='/numbers/months/2026-02'"), true);
     equal(page.includes("href='/numbers/months/2026-04'"), true);
-    equal(page.includes("New customers"), true);
-    equal(page.includes(`href='/people/${third.customerId}'`), true);
+    equal(page.includes("href='/people/third'"), true);
     equal(page.includes("Team plan, $250 a month \u00d7 2"), true);
+    equal(page.includes("2 customers"), true);
 
     // With no customerPath the name is plain text.
-    configure({ path: "/numbers" }, { authorize: () => true });
+    serve(rows, { path: "/numbers" });
 
-    const plain = new MonthPage({ data: loadMonth({ params: { month: "2026-03" } } as unknown as Request, RES) }).toHtml();
+    const plain = new MonthPage({ data: loadMonth(request({}, { month: "2026-03" }), RES) }).toHtml();
 
     equal(plain.includes("/people/"), false);
     equal(plain.includes("third"), true);
   });
 
-  test("the overview page's load sends a request with ?month= on to that month's page", () => {
-    configure({ path: "/numbers" }, { authorize: () => true });
+  test("the month page's table is filtered by the movement the address names", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
 
-    // A test has no browser to send anywhere, so redirect throws and its
-    // message holds the address the page asked for.
-    let message = "";
+    paying(rows, "first", "2025-11-03");
+    paying(rows, "second", "2026-03-10");
+    serve(rows, { path: "/numbers" });
 
-    try {
-      loadOverview({ query: { month: "2026-08" } } as unknown as Request, RES);
-    } catch (error) {
-      message = (error as Error).message;
-    }
+    const added = loadMonth(request({ kind: "new" }, { month: "2026-03" }), RES);
 
-    equal(message.includes("/numbers/months/2026-08"), true);
+    equal([added.kind, added.moved.total], ["new", 1]);
+
+    const left = loadMonth(request({ kind: "churned", page: "3" }, { month: "2026-03" }), RES);
+
+    equal([left.kind, left.moved.total, left.moved.page], ["churned", 0, 1]);
+
+    // The equation is of the whole month, whatever the table is filtered to.
+    equal(left.movements.newCents, 25000);
+    equal(new MonthPage({ data: left }).toHtml().includes("No customer had this movement this month."), true);
+
+    // A word that names no movement is no filter.
+    equal(loadMonth(request({ kind: "sideways" }, { month: "2026-03" }), RES).kind, "");
   });
 });

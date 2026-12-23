@@ -1,273 +1,255 @@
 import { test, equal } from "@elements/app";
-import {
-  PaymentState,
-  PriceInterval,
-  SubscriptionStatus,
-  listSubscriptions,
-  monthlyRecurringRevenue,
-  recordPayment,
-  recurringCents,
-  upsertCustomer,
-  upsertPrice,
-  upsertProduct,
-  upsertSubscription,
-} from "@elements/billing";
-import { historyOf, mrrMovementsOf, mrrOf } from "./metrics";
-import { MetricPayment, MetricSubscription } from "./models";
-import { loadHistory, today } from "./services";
+import { configure } from "./configure";
+import { at, canceled, change, subscription, trialing } from "./fixtures";
+import { PAGE_SIZE, historyOf, movementPageOf, mrrMovementsOf, mrrOf, pageOf, totalsOf, trialsOf } from "./metrics";
+import { MetricChange, MetricStatus, MetricSubscription } from "./models";
+import { loadHistory, mrrByMonth, overview } from "./services";
 
-/*
- * Two rules are tested here.
- *
- * MRR on the day billing was read is the sum of billing's recurringCents
- * over the subscriptions, whatever the payments say.
- *
- * A past day is told from what was paid then. The price and quantity a
- * subscription has now count from the first payment of the latest run of
- * payments that paid the same amount, and a payment before that run counts
- * as the amount it paid.
+/**
+ * A past month is told from the rows of a subscription's history, and the
+ * day the subscriptions were read from the subscription's own row. The
+ * recurring revenue of each row is the number the row came with.
  */
 
-function at(day: string): Date {
-  return new Date(`${day}T12:00:00Z`);
+const SPRING = ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"];
+
+/** The message of what the call throws, or "" when it throws nothing. */
+async function thrown(call: () => unknown): Promise<string> {
+  try {
+    await call();
+  } catch (error) {
+    return (error as Error).message;
+  }
+
+  return "";
 }
 
-function subscription(id: string, fields: Partial<MetricSubscription> = {}): MetricSubscription {
-  return {
-    id,
-    customerId: id.toUpperCase(),
-    status: SubscriptionStatus.Active,
-    amountCents: 10000,
-    interval: PriceInterval.Month,
-    currentPeriodEndsAt: null,
-    canceledAt: null,
-    currency: "USD",
-    productName: "Team",
-    quantity: 1,
-    ...fields,
-  };
-}
+test("a change of plan does not change the months before it, and is expansion in its own month", () => {
+  // $50 a month from Jan 5, and a plan of $80 a month from Apr 10.
+  const moved = subscription("a", { productName: "Business plan", amountCents: 8000, recurringCents: 8000 });
 
-function payment(subscriptionId: string, day: string, grossCents: number): MetricPayment {
-  return {
-    id: `pay-${subscriptionId}-${day}`,
-    subscriptionId,
-    occurredAt: at(day),
-    grossCents,
-    taxCents: 0,
-    state: PaymentState.Succeeded,
-  };
-}
+  const changes = [
+    change("a", "2026-01-05", 5000, { amountCents: 5000 }),
+    change("a", "2026-04-10", 8000, { amountCents: 8000 }),
+  ];
 
-test("a change of price does not change the months before it", () => {
-  // P paid $100 in January and February. In March the plan's price became
-  // $250, which is the price billing stores now, and P paid $250.
+  const history = historyOf({ subscriptions: [moved], changes, readAt: at("2026-06-15") });
+
+  equal(SPRING.map((day) => mrrOf(history, day)), [5000, 5000, 5000, 8000, 8000]);
+
+  const april = mrrMovementsOf(history, "2026-04");
+
+  equal([april.startCents, april.expansionCents, april.endCents], [5000, 3000, 8000]);
+  equal(april.customers[0].kind, "expansion");
+
+  for (const month of ["2026-02", "2026-03", "2026-05"]) {
+    equal(mrrMovementsOf(history, month).expansionCents, 0);
+  }
+
+  // The earlier price is written as it was, with no product name, because
+  // the name is the one the subscription has now.
+  equal(april.customers[0].before, [{ productName: "", amountCents: 5000, interval: "month", quantity: 1 }]);
+  equal(april.customers[0].after, [
+    { productName: "Business plan", amountCents: 8000, interval: "month", quantity: 1 },
+  ]);
+
+  // A second change of plan in June rewrites nothing before June.
+  const again = subscription("a", { productName: "Scale plan", amountCents: 20000, recurringCents: 20000 });
+  const later = [...changes, change("a", "2026-06-10", 20000, { amountCents: 20000 })];
+  const after = historyOf({ subscriptions: [again], changes: later, readAt: at("2026-06-15") });
+
+  equal(SPRING.map((day) => mrrOf(after, day)), [5000, 5000, 5000, 8000, 8000]);
+  equal(mrrMovementsOf(after, "2026-04").expansionCents, 3000);
+  equal(mrrMovementsOf(after, "2026-06", "2026-06-15").expansionCents, 12000);
+  equal(mrrOf(after, "2026-06-15"), 20000);
+});
+
+test("the day the subscriptions were read is told from their rows, and a day before from the history", () => {
+  // The subscription's row says $70 and the last row of its history $50.
   const history = historyOf({
-    subscriptions: [subscription("p", { amountCents: 25000 })],
-    payments: [
-      payment("p", "2026-01-05", 10000),
-      payment("p", "2026-02-05", 10000),
-      payment("p", "2026-03-05", 25000),
-      payment("p", "2026-04-05", 25000),
+    subscriptions: [subscription("a", { recurringCents: 7000 })],
+    changes: [change("a", "2026-01-05", 5000)],
+    readAt: at("2026-06-15"),
+  });
+
+  equal(mrrOf(history, "2026-06-14"), 5000);
+  equal(mrrOf(history, "2026-06-15"), 7000);
+  equal(mrrOf(history, "2026-06-16"), 7000);
+});
+
+test("recurring revenue is the number a row came with, and is never worked out from its price", () => {
+  // Three seats at $100 would be $300. The rows say $123.45 and $67.89.
+  const history = historyOf({
+    subscriptions: [subscription("a", { quantity: 3, recurringCents: 6789 })],
+    changes: [change("a", "2026-01-05", 12345, { quantity: 3 })],
+    readAt: at("2026-06-15"),
+  });
+
+  equal(mrrOf(history, "2026-03-31"), 12345);
+  equal(mrrOf(history, "2026-06-15"), 6789);
+});
+
+test("a subscription with no history adds nothing before the day it was read", () => {
+  const history = historyOf({ subscriptions: [subscription("a")], changes: [], readAt: at("2026-06-15") });
+
+  equal(mrrOf(history, "2026-06-14"), 0);
+  equal(mrrOf(history, "2026-06-15"), 10000);
+
+  // It is new in the month it was read, not a reactivation.
+  equal(mrrMovementsOf(history, "2026-06", "2026-06-15").customers[0].kind, "new");
+});
+
+test("the last row of a day is the one in force at the end of it, in whatever order the rows arrive", () => {
+  const changes: MetricChange[] = [
+    change("a", "2026-03-10", 30000, { occurredAt: new Date("2026-03-10T18:00:00Z"), quantity: 3 }),
+    change("a", "2026-01-05", 10000),
+    change("a", "2026-03-10", 20000, { occurredAt: new Date("2026-03-10T09:00:00Z"), quantity: 2 }),
+  ];
+
+  const history = historyOf({ subscriptions: [subscription("a")], changes });
+
+  equal(mrrOf(history, "2026-03-09"), 10000);
+  equal(mrrOf(history, "2026-03-10"), 30000);
+});
+
+test("a subscription or a row priced in another currency adds nothing to MRR", () => {
+  const euro = subscription("e", {
+    currency: "EUR",
+    status: MetricStatus.Trialing,
+    trialEndsAt: at("2026-07-01"),
+    startedAt: at("2026-06-01"),
+  });
+
+  const history = historyOf({
+    subscriptions: [subscription("a"), euro],
+    changes: [
+      change("a", "2026-01-05", 10000),
+      change("a", "2026-02-05", 99000, { currency: "EUR" }),
+      change("a", "2026-03-05", 10000),
+      trialing("e", "2026-06-01", { currency: "EUR" }),
     ],
+    currency: "USD",
+    readAt: at("2026-06-15"),
   });
 
   equal(mrrOf(history, "2026-01-31"), 10000);
-  equal(mrrOf(history, "2026-02-28"), 10000);
-  equal(mrrOf(history, "2026-03-31"), 25000);
-  equal(mrrOf(history, "2026-04-30"), 25000);
+  equal(mrrOf(history, "2026-02-28"), 0);
+  equal(mrrOf(history, "2026-06-15"), 10000);
 
-  const march = mrrMovementsOf(history, "2026-03");
-
-  equal(march.startCents, 10000);
-  equal(march.expansionCents, 15000);
-  equal(march.customers.map((each) => [each.customerId, each.kind, each.changeCents]), [["P", "expansion", 15000]]);
-
-  // Before the change P held what it paid, and after it the plan billing stores.
-  equal(march.customers[0].before, [{ productName: "", amountCents: 10000, interval: PriceInterval.Month, quantity: 1 }]);
-  equal(march.customers[0].after, [{ productName: "Team", amountCents: 25000, interval: PriceInterval.Month, quantity: 1 }]);
+  // It is still a trial that is running.
+  equal(trialsOf(history, "2026-06", "2026-06-15").active.map((each) => each.subscriptionId), ["e"]);
 });
 
-test("an earlier payment counts as the amount it paid, with no quantity worked out from the price now", () => {
-  // S paid $150 in January and February, then $100 from March. The price
-  // now is $100. $150 is 1.5 times the price, which is not two seats.
-  const history = historyOf({
-    subscriptions: [subscription("s")],
-    payments: [
-      payment("s", "2026-01-05", 15000),
-      payment("s", "2026-02-05", 15000),
-      payment("s", "2026-03-05", 10000),
-    ],
-  });
+test("a row for a subscription the records do not hold is left out", () => {
+  const history = historyOf({ subscriptions: [subscription("a")], changes: [change("gone", "2026-01-05", 50000)] });
 
-  equal(mrrOf(history, "2026-02-28"), 15000);
-  equal(mrrOf(history, "2026-03-31"), 10000);
-  equal(mrrMovementsOf(history, "2026-03").contractionCents, 5000);
-
-  // Y paid $1,200 for a year, then the yearly price became $1,800.
-  const yearly = historyOf({
-    subscriptions: [subscription("y", { amountCents: 180000, interval: PriceInterval.Year })],
-    payments: [payment("y", "2025-02-01", 120000), payment("y", "2026-02-01", 180000)],
-  });
-
-  equal(mrrOf(yearly, "2025-12-31"), 10000);
-  equal(mrrOf(yearly, "2026-02-28"), 15000);
+  equal(mrrOf(history, "2026-03-31"), 0);
 });
 
-test("MRR on the day billing was read is the sum of billing's recurringCents", () => {
-  const readAt = at("2026-06-20");
+test("a table shows one page of its rows, and a page past the last is the last", () => {
+  const rows = Array.from({ length: 60 }, (unused, index) => index);
 
-  const subscriptions = [
-    // Active and paid: both rules count it.
-    subscription("a"),
+  equal(PAGE_SIZE, 25);
+  equal(pageOf(rows, 1), { rows: rows.slice(0, 25), total: 60, page: 1, pageSize: 25 });
+  equal(pageOf(rows, 3).rows, rows.slice(50));
+  equal(pageOf(rows, 9).page, 3);
+  equal(pageOf(rows, 0).page, 1);
+  equal(pageOf(rows, Number.NaN).page, 1);
+  equal(pageOf([], 4), { rows: [], total: 0, page: 1, pageSize: 25 });
+});
 
-    // Active with no payment recorded: billing counts it.
-    subscription("b", { quantity: 3, startedAt: at("2026-06-18") }),
+test("a month's customers are read one page at a time, all of them or those of one movement", () => {
+  const subscriptions: MetricSubscription[] = [];
+  const changes: MetricChange[] = [];
 
-    // Unpaid, with a payment and a period that has not ended: billing does not count it.
-    subscription("c", { status: SubscriptionStatus.Unpaid, currentPeriodEndsAt: at("2026-07-05") }),
+  // Sixty customers who each started in March, and five who left in it.
+  for (let index = 0; index < 60; index++) {
+    const id = `n${String(index).padStart(2, "0")}`;
 
-    // Trialing with a payment: billing does not count it.
-    subscription("d", { status: SubscriptionStatus.Trialing }),
-
-    // Past due and yearly: billing counts a twelfth.
-    subscription("e", { status: SubscriptionStatus.PastDue, amountCents: 100000, interval: PriceInterval.Year }),
-
-    // Active, and it ended yesterday: billing does not count it.
-    subscription("f", { endedAt: at("2026-06-19") }),
-  ];
-
-  const history = historyOf({
-    subscriptions,
-    payments: [
-      payment("a", "2026-06-05", 10000),
-      payment("c", "2026-05-05", 10000),
-      payment("d", "2026-06-10", 10000),
-      payment("e", "2026-01-05", 100000),
-      payment("f", "2026-05-19", 10000),
-    ],
-    readAt,
-  });
-
-  let billing = 0;
-
-  for (const each of subscriptions) {
-    billing += recurringCents({ ...each, quantity: each.quantity ?? 1 }, readAt);
+    subscriptions.push(subscription(id, { startedAt: at("2026-03-02") }));
+    changes.push(change(id, "2026-03-02", 10000));
   }
 
-  // a 10000 + b 30000 + e 8333.
-  equal(billing, 48333);
-  equal(mrrOf(history, "2026-06-20"), billing);
+  for (let index = 0; index < 5; index++) {
+    const id = `x${index}`;
+
+    subscriptions.push(subscription(id, { status: "canceled", recurringCents: 0, endedAt: at("2026-03-20") }));
+    changes.push(change(id, "2026-01-05", 20000), canceled(id, "2026-03-20"));
+  }
+
+  const march = mrrMovementsOf(historyOf({ subscriptions, changes }), "2026-03");
+  const first = movementPageOf(march, 1);
+
+  equal([first.total, first.page, first.rows.length], [65, 1, 25]);
+
+  // The largest changes come first: the five who left at $200 each.
+  equal(first.rows.slice(0, 6).map((each) => each.customerId), ["x0", "x1", "x2", "x3", "x4", "n00"]);
+
+  const last = movementPageOf(march, 3);
+
+  equal([last.page, last.rows.length], [3, 15]);
+  equal(last.rows[last.rows.length - 1].customerId, "n59");
+
+  const left = movementPageOf(march, 1, "churned");
+
+  equal([left.total, left.rows.length], [5, 5]);
+  equal(movementPageOf(march, 2, "new").rows[0].customerId, "n25");
+  equal(movementPageOf(march, 1, "expansion").total, 0);
+
+  // The totals of a month are its numbers without the customers.
+  const totals = totalsOf(march);
+
+  equal("customers" in totals, false);
+  equal([totals.newCustomers, totals.churnedCustomers, totals.endCents], [60, 5, 600000]);
 });
 
-test("a day before billing was read is told from the payments, and the day it was read from billing's row", () => {
-  // U paid on May 5 and is unpaid now. Its vendor's period runs to Jul 5,
-  // and the period its last payment paid for ended on Jun 5.
-  const history = historyOf({
-    subscriptions: [subscription("u", { status: SubscriptionStatus.Unpaid, currentPeriodEndsAt: at("2026-07-05") })],
-    payments: [payment("u", "2026-05-05", 10000)],
-    readAt: at("2026-06-20"),
-  });
+/* These tests are nested in one block so they run one after another: they
+   share the hooks that configure() sets. */
+test("the hooks", () => {
+  test("the history is read through hooks that answer after a wait", () => {
+    const calls: string[] = [];
+    const now = new Date();
 
-  equal(mrrOf(history, "2026-06-04"), 10000);
-  equal(mrrOf(history, "2026-06-05"), 0);
-  equal(mrrOf(history, "2026-06-20"), 0);
+    configure({ currency: "EUR" }, {
+      subscriptions: async () => {
+        await Promise.resolve();
+        calls.push("subscriptions");
 
-  // It churned in June once, on the day its paid period ended.
-  equal(mrrMovementsOf(history, "2026-06", "2026-06-20").churnedCents, 10000);
+        return [subscription("a", { currency: "EUR", startedAt: now, recurringCents: 4200 })];
+      },
+      subscriptionChanges: async () => {
+        await Promise.resolve();
+        calls.push("subscriptionChanges");
 
-  // N is active for two with no payment recorded. It counts from the day
-  // its trial ended, at the price and quantity billing stores.
-  const unbilled = historyOf({
-    subscriptions: [
-      subscription("n", { quantity: 2, startedAt: at("2026-05-01"), trialEndsAt: at("2026-05-15") }),
-    ],
-    payments: [],
-    readAt: at("2026-06-20"),
-  });
-
-  equal(mrrOf(unbilled, "2026-05-14"), 0);
-  equal(mrrOf(unbilled, "2026-05-31"), 20000);
-  equal(mrrOf(unbilled, "2026-06-20"), 20000);
-  equal(mrrMovementsOf(unbilled, "2026-06", "2026-06-20").customers, []);
-});
-
-test("a period paid for on the 31st ends on the last day of a shorter month", () => {
-  // J paid on Jan 31 and stopped. Billing has no day it ended, so it stops
-  // counting when the month it paid for is over: Feb 28, not Mar 3.
-  const history = historyOf({
-    subscriptions: [subscription("j", { status: SubscriptionStatus.Unpaid })],
-    payments: [payment("j", "2026-01-31", 10000)],
-  });
-
-  equal(mrrOf(history, "2026-02-27"), 10000);
-  equal(mrrOf(history, "2026-02-28"), 0);
-  equal(mrrMovementsOf(history, "2026-02").churnedCents, 10000);
-  equal(mrrMovementsOf(history, "2026-03").churnedCents, 0);
-});
-
-test("a subscription priced in another currency adds nothing to MRR", () => {
-  const readAt = at("2026-06-20");
-
-  const history = historyOf({
-    subscriptions: [subscription("usd"), subscription("eur", { currency: "EUR", amountCents: 9000 })],
-    payments: [payment("usd", "2026-05-05", 10000), payment("eur", "2026-05-05", 9000)],
-    currency: "USD",
-    readAt,
-  });
-
-  equal(history.currency, "USD");
-  equal(mrrOf(history, "2026-05-31"), 10000);
-  equal(mrrOf(history, "2026-06-20"), 10000);
-});
-
-test("MRR today, read from billing's tables, is billing's monthlyRecurringRevenue to the cent", async () => {
-  const product = upsertProduct({ name: "Team plan" });
-  const monthly = upsertPrice({ productId: product.id, amountCents: 25000, interval: PriceInterval.Month });
-  const now = new Date();
-
-  // One subscription for each state: active with a payment, active for two
-  // with no payment, unpaid with a payment and a period that has not ended, and
-  // trialing.
-  const states: [string, SubscriptionStatus, boolean][] = [
-    ["paid", SubscriptionStatus.Active, true],
-    ["unbilled", SubscriptionStatus.Active, false],
-    ["unpaid", SubscriptionStatus.Unpaid, true],
-    ["trial", SubscriptionStatus.Trialing, false],
-  ];
-
-  for (const [name, status, pays] of states) {
-    const customer = upsertCustomer({ name });
-
-    const subscription = await upsertSubscription({
-      customerId: customer.id,
-      priceId: monthly.id,
-      status,
-      quantity: name === "unbilled" ? 2 : 1,
-      startedAt: new Date(now.getTime() - 40 * 86400000),
-      currentPeriodEndsAt: new Date(now.getTime() + 10 * 86400000),
+        return [change("a", "2026-01-05", 4200, { occurredAt: now, currency: "EUR" })];
+      },
     });
 
-    if (pays) {
-      await recordPayment({
-        vendor: "testpay",
-        vendorId: `pay_${name}`,
-        customerId: customer.id,
-        subscriptionId: subscription.id,
-        occurredAt: new Date(now.getTime() - 20 * 86400000),
-        grossCents: 25000,
-      });
-    }
-  }
+    const numbers = overview();
 
-  let summed = 0;
+    // Each hook is called once for the read, and the currency is the option.
+    equal(calls.sort(), ["subscriptionChanges", "subscriptions"]);
+    equal([numbers.mrr.value, numbers.currency], [4200, "EUR"]);
 
-  for (const each of listSubscriptions()) {
-    summed += recurringCents(each);
-  }
+    const months = mrrByMonth(3);
 
-  // The two active subscriptions: one for one and one for two.
-  equal(summed, 75000);
-  equal(monthlyRecurringRevenue().monthlyCents, summed);
-  equal(mrrOf(loadHistory(), today()), summed);
+    equal(months.length, 3);
+    equal(months[2].endCents, 4200);
+  });
+
+  test("a missing hook says which function to pass", async () => {
+    configure({}, { subscriptionChanges: () => [] });
+
+    equal(
+      await thrown(() => loadHistory()),
+      "@elements/metrics-saas: pass a subscriptions function to metricsSaas.configure().",
+    );
+
+    configure({}, { subscriptions: () => [] });
+
+    equal(
+      await thrown(() => loadHistory()),
+      "@elements/metrics-saas: pass a subscriptionChanges function to metricsSaas.configure().",
+    );
+  });
 });

@@ -1,6 +1,6 @@
-import { Request, Response, test, equal } from "@elements/app";
+import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
 import { configure } from "./configure";
-import { SaasMetricsAction } from "./models";
+import { MetricsSaasAction } from "./models";
 import loadMonth from "./pages/month";
 import loadOverview from "./pages/overview";
 
@@ -10,27 +10,42 @@ const REFUSED = "refused after a wait";
 
 const OVERVIEW = { params: {}, query: {} } as unknown as Request;
 
-const MONTH = { params: { month: "2026-11" } } as unknown as Request;
+const MONTH = { params: { month: "2026-11" }, query: {} } as unknown as Request;
 
-/** The message of what the call throws, or "" when it throws nothing. */
-async function thrown(call: () => unknown): Promise<string> {
+/** What the call throws, or null when it throws nothing. */
+async function thrown(call: () => unknown): Promise<unknown> {
   try {
     await call();
   } catch (error) {
-    return (error as Error).message;
+    return error;
   }
 
-  return "";
+  return null;
 }
+
+/* Every test passes the two data hooks, and counts their calls: a page
+   that is refused reads nothing. */
+let reads = 0;
+
+function read<T>(): T[] {
+  reads += 1;
+
+  return [];
+}
+
+const DATA = { subscriptions: () => read<never>(), subscriptionChanges: () => read<never>() };
 
 /* The tests are nested in one block so they run one after another: they
    share the hooks that configure() sets. */
 test("an async authorize hook", () => {
-  test("a hook that refuses after a wait refuses both pages' load", async () => {
-    const asked: SaasMetricsAction[] = [];
+  test("a hook that refuses after a wait refuses both pages' load before anything is read", async () => {
+    const asked: MetricsSaasAction[] = [];
+
+    reads = 0;
 
     // A hook that reads the user's roles from the database answers late.
     configure({}, {
+      ...DATA,
       authorize: async (action) => {
         asked.push(action);
 
@@ -40,13 +55,17 @@ test("an async authorize hook", () => {
       },
     });
 
-    equal(await thrown(() => loadOverview(OVERVIEW, RES)), REFUSED);
-    equal(await thrown(() => loadMonth(MONTH, RES)), REFUSED);
-    equal(asked, [SaasMetricsAction.Read, SaasMetricsAction.Read]);
+    equal(((await thrown(() => loadOverview(OVERVIEW, RES))) as Error).message, REFUSED);
+    equal(((await thrown(() => loadMonth(MONTH, RES))) as Error).message, REFUSED);
+    equal(asked, [MetricsSaasAction.Read, MetricsSaasAction.Read]);
+    equal(reads, 0);
   });
 
   test("an async hook that returns true lets the overview load", async () => {
+    reads = 0;
+
     configure({}, {
+      ...DATA,
       authorize: async () => {
         await Promise.resolve();
 
@@ -54,11 +73,15 @@ test("an async authorize hook", () => {
       },
     });
 
-    equal(await thrown(() => loadOverview(OVERVIEW, RES)), "");
+    equal(await thrown(() => loadOverview(OVERVIEW, RES)), null);
+    equal(reads, 2);
   });
 
   test("an async hook that returns false refuses both pages' load", async () => {
+    reads = 0;
+
     configure({}, {
+      ...DATA,
       authorize: async () => {
         await Promise.resolve();
 
@@ -66,17 +89,28 @@ test("an async authorize hook", () => {
       },
     });
 
-    equal((await thrown(() => loadOverview(OVERVIEW, RES))).includes("pass an authorize function"), true);
-    equal((await thrown(() => loadMonth(MONTH, RES))).includes("pass an authorize function"), true);
+    equal((await thrown(() => loadOverview(OVERVIEW, RES))) instanceof ForbiddenError, true);
+    equal((await thrown(() => loadMonth(MONTH, RES))) instanceof ForbiddenError, true);
+    equal(reads, 0);
   });
 
   test("a hook that returns nothing refuses both pages' load", async () => {
     // An app written for the earlier rule, where only a throw refused.
     const nothing = (() => {}) as unknown as () => boolean;
 
-    configure({}, { authorize: nothing });
+    reads = 0;
 
-    equal((await thrown(() => loadOverview(OVERVIEW, RES))).includes("pass an authorize function"), true);
-    equal((await thrown(() => loadMonth(MONTH, RES))).includes("pass an authorize function"), true);
+    configure({}, { ...DATA, authorize: nothing });
+
+    equal((await thrown(() => loadOverview(OVERVIEW, RES))) instanceof ForbiddenError, true);
+    equal((await thrown(() => loadMonth(MONTH, RES))) instanceof ForbiddenError, true);
+    equal(reads, 0);
+  });
+
+  test("with no authorize hook both pages' load refuse", async () => {
+    configure({}, DATA);
+
+    equal((await thrown(() => loadOverview(OVERVIEW, RES))) instanceof ForbiddenError, true);
+    equal((await thrown(() => loadMonth(MONTH, RES))) instanceof ForbiddenError, true);
   });
 });

@@ -1,32 +1,29 @@
-import { listPayments, listSubscriptions, monthlyRecurringRevenue } from "@elements/billing";
+import { changeRows, metricsSaasOptions, subscriptionRows } from "./configure";
 import { History, dayOf, failedPaymentsOf, historyOf, mrrByMonthOf, overviewOf } from "./metrics";
 import { Day, FailedPayments, MrrMovements, Overview } from "./models";
 
 /**
- * Each function here reads billing's subscriptions and payments
- * through the functions billing exports and returns one metric. The math
- * and each metric's exact definition are in metrics.ts. Nothing is written.
- * A day is a UTC day, "2026-12-22", and a month is "2026-12". A day or
- * month left out is today's.
+ * Each function here reads the subscriptions and their history through the
+ * app's hooks and returns one metric. The math and each metric's exact
+ * definition are in metrics.ts. Nothing is written. A day is a UTC day,
+ * "2026-12-22", and a month is "2026-12". A day or month left out is
+ * today's.
  */
 
 /**
- * Billing's records, arranged for the metric functions. Call it once for a
- * request and pass the History to the functions of metrics.ts to compute
- * several numbers from one read.
- *
- * It reads every subscription and every payment. A payment's state says
- * whether it was refunded, so the refunds are not read. The currency is the
- * one billing's monthlyRecurringRevenue() reports, which is billing's
- * currency option.
+ * The subscriptions and their history, arranged for the metric functions.
+ * Call it once for a request and pass the History to the functions of
+ * metrics.ts to compute several numbers from one read. It calls the
+ * `subscriptions` hook and the `subscriptionChanges` hook once each. The
+ * currency is the currency option.
  *
  * @server
  */
 export function loadHistory(): History {
   return historyOf({
-    subscriptions: listSubscriptions(),
-    payments: listPayments(),
-    currency: monthlyRecurringRevenue().currency,
+    subscriptions: subscriptionRows(),
+    changes: changeRows(),
+    currency: metricsSaasOptions().currency,
     readAt: new Date(),
   });
 }

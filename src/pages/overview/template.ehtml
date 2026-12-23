@@ -2,39 +2,30 @@ import "./style.css";
 import type { OverviewData } from "./index";
 import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
+import { ButtonLink } from "@elements/ui/button";
 import { Card, CardContent } from "@elements/ui/card";
-import { Empty } from "@elements/ui/empty";
+import { PageHeader } from "@elements/ui/page-header";
 import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
 import {
   changeTone,
   count,
   dayName,
+  kindLook,
   kindName,
   money,
   monthLong,
   monthName,
   percent,
+  plansHeld,
   pointChange,
   relativeChange,
 } from "../../format";
-import { MovementKind, Trials } from "../../models";
+import { ActiveTrial, TrialsDecided } from "../../models";
 import { CustomersChart } from "../../templates/customers-chart";
 import { MovementsChart } from "../../templates/movements-chart";
 import { MrrChart } from "../../templates/mrr-chart";
-
-function kindLook(kind: MovementKind): "success" | "warning" | "danger" {
-  switch (kind) {
-    case "churned":
-      return "danger";
-
-    case "contraction":
-      return "warning";
-
-    default:
-      return "success";
-  }
-}
 
 /* The number on the trial conversion card. With no trial that ended in the
    month there is no rate, and the note under it says why. */
@@ -43,15 +34,9 @@ function trialRate(rate: number | null): string {
 }
 
 /* The line under the trial conversion number. A trial counts in the month
-   its trial ended, as on the month page. The rate needs the startedAt
-   billing stores, and no subscription has one when started is null: every
-   row was written before billing had the field. The note says how many
-   trials the rate counts, and says so in words when none has ended yet. */
-function trialNote(trials: Trials, change: string): string {
-  if (trials.started === null || trials.decided === null) {
-    return "Needs a start date from billing";
-  }
-
+   its trial ended, as on the month page. The note says how many trials the
+   rate counts, and says so in words when none has ended yet. */
+function trialNote(trials: TrialsDecided, change: string): string {
   if (trials.decided === 0) {
     return "No trial has ended this month";
   }
@@ -65,6 +50,11 @@ function signedMoney(cents: number, currency: string): string {
   return cents > 0 ? `+${money(cents, currency)}` : money(cents, currency);
 }
 
+/* What a running trial is for, in the words of the month page. */
+function trialPlan(trial: ActiveTrial, currency: string): string {
+  return trial.plan === null ? "" : plansHeld([trial.plan], currency);
+}
+
 /* A click on a month of a chart opens that month's page. A month before
    the first subscription has no page, so a click on it does nothing. */
 function openMonth(data: OverviewData, month: string): void {
@@ -73,6 +63,27 @@ function openMonth(data: OverviewData, month: string): void {
   }
 
   redirect(`${data.path}/months/${month}`);
+}
+
+/* The three tables of the page, by the name each one's page has in the
+   query string. */
+type TableName = "page" | "pastDue" | "trials";
+
+/* The address of a page of one table, with the pages of the other two kept. */
+function pageUrl(data: OverviewData, table: TableName, page: number): string {
+  const pages: Record<TableName, number> = {
+    page: data.moved.page,
+    pastDue: data.pastDue.page,
+    trials: data.running.page,
+  };
+
+  pages[table] = page;
+
+  const query = Object.entries(pages)
+    .filter(([, each]) => each > 1)
+    .map(([name, each]) => `${name}=${each}`);
+
+  return query.length > 0 ? `${data.path}?${query.join("&")}` : data.path;
 }
 
 /**
@@ -84,11 +95,8 @@ function openMonth(data: OverviewData, month: string): void {
 <Overview (
   data: OverviewData,
 )>
-  <div class="saas-metrics stack is-xl">
-    <header class="stack is-xs">
-      <h1>Metrics</h1>
-      <p class="lede">Recurring revenue as of {dayName(data.overview.asOf)}.</p>
-    </header>
+  <div class="metrics-saas stack is-xl">
+    <PageHeader title={data.title} description={`Recurring revenue as of ${dayName(data.overview.asOf)}.`} />
 
     <div class="stat-cards">
       <StatCard
@@ -143,7 +151,7 @@ function openMonth(data: OverviewData, month: string): void {
       <StatCard
         label="Revenue at risk"
         value={money(data.overview.revenueAtRisk.value, data.overview.currency)}
-        note={`${data.failed.subscriptions.length} past due`}
+        note={`${data.pastDue.total} past due`}
       />
     </div>
 
@@ -153,7 +161,7 @@ function openMonth(data: OverviewData, month: string): void {
       </CardContent>
     </Card>
 
-    <div class="saas-metrics-panels">
+    <div class="metrics-saas-panels">
       <Card title="MRR movements" description="New, expansion and reactivation add. Contraction and churn take away.">
         <CardContent>
           <MovementsChart months={data.months} onMonth={(month: string) => openMonth(data, month)} currency={data.overview.currency} />
@@ -167,16 +175,20 @@ function openMonth(data: OverviewData, month: string): void {
       </Card>
     </div>
 
-    <section class="stack is-md">
-      <div class="cluster is-lg justify-between items-end">
-        <h2>Movements in {monthName(data.movements.month)}</h2>
-        <a class="link-action" href={`${data.path}/months/${data.movements.month}`}>All of {monthLong(data.movements.month)} →</a>
-      </div>
+    <TableFrame
+      title={`Movements in ${monthName(data.movements.month)}`}
+      page={data.moved.page}
+      pageSize={data.moved.pageSize}
+      total={data.moved.total}
+      href={(page: number) => pageUrl(data, "page", page)}
+      emptyTitle="No movements this month."
+      emptyDescription="A customer appears here when their MRR changes."
+    >
+      <ButtonLink slot="actions" variant="outline" href={`${data.path}/months/${data.movements.month}`}>
+        All of {monthLong(data.movements.month)} →
+      </ButtonLink>
 
-      <Empty e:if={data.movements.customers.length === 0} variant="outline" class="flex-none"
-             title="No movements this month." description="A customer appears here when their MRR changes." />
-
-      <Table e:if={data.movements.customers.length > 0} label="MRR movements by customer">
+      <Table label="MRR movements by customer">
         <table>
           <thead>
             <tr>
@@ -188,7 +200,7 @@ function openMonth(data: OverviewData, month: string): void {
             </tr>
           </thead>
           <tbody>
-            <tr e:for={each of data.movements.customers}>
+            <tr e:for={each of data.moved.rows} e:key={(each) => each.customerId}>
               <TableCell>{each.customerName || each.customerEmail || each.customerId}</TableCell>
               <TableCell><Badge variant={kindLook(each.kind)}>{kindName(each.kind)}</Badge></TableCell>
               <TableCell align="end">{money(each.startCents, data.overview.currency)}</TableCell>
@@ -198,11 +210,16 @@ function openMonth(data: OverviewData, month: string): void {
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
 
-    <section e:if={data.failed.subscriptions.length > 0} class="stack is-md">
-      <h2>Past due</h2>
-
+    <TableFrame
+      e:if={data.pastDue.total > 0}
+      title="Past due"
+      page={data.pastDue.page}
+      pageSize={data.pastDue.pageSize}
+      total={data.pastDue.total}
+      href={(page: number) => pageUrl(data, "pastDue", page)}
+    >
       <Table label="Past due subscriptions">
         <table>
           <thead>
@@ -213,7 +230,7 @@ function openMonth(data: OverviewData, month: string): void {
             </tr>
           </thead>
           <tbody>
-            <tr e:for={each of data.failed.subscriptions}>
+            <tr e:for={each of data.pastDue.rows} e:key={(each) => each.subscriptionId}>
               <TableCell>{each.customerName || each.customerEmail || each.customerId}</TableCell>
               <TableCell><Badge variant="warning">Past due</Badge></TableCell>
               <TableCell align="end">{money(each.monthlyCents, data.overview.currency)}</TableCell>
@@ -221,29 +238,34 @@ function openMonth(data: OverviewData, month: string): void {
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
 
-    <section e:if={data.trials.active.length > 0} class="stack is-md">
-      <h2>Trials running</h2>
-
+    <TableFrame
+      e:if={data.running.total > 0}
+      title="Trials running"
+      page={data.running.page}
+      pageSize={data.running.pageSize}
+      total={data.running.total}
+      href={(page: number) => pageUrl(data, "trials", page)}
+    >
       <Table label="Trials running">
         <table>
           <thead>
             <tr>
               <TableHead>Customer</TableHead>
               <TableHead>Ends</TableHead>
-              <TableHead align="end">MRR when it converts</TableHead>
+              <TableHead>Plan</TableHead>
             </tr>
           </thead>
           <tbody>
-            <tr e:for={each of data.trials.active}>
+            <tr e:for={each of data.running.rows} e:key={(each) => each.subscriptionId}>
               <TableCell>{each.customerName || each.customerEmail || each.customerId}</TableCell>
               <TableCell>{dayName(each.endsOn)}</TableCell>
-              <TableCell align="end">{money(each.monthlyCents, data.overview.currency)}</TableCell>
+              <TableCell>{trialPlan(each, data.overview.currency)}</TableCell>
             </tr>
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
   </div>
 </Overview>

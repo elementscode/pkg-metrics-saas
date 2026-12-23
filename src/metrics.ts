@@ -3,13 +3,16 @@ import {
   CustomerMovement,
   Day,
   FailedPayments,
-  MetricPayment,
+  MetricChange,
+  MetricStatus,
   MetricSubscription,
   Month,
   MonthDetail,
   MovementKind,
   MrrMovements,
+  MrrTotals,
   Overview,
+  Paged,
   PastDue,
   PlanHeld,
   Records,
@@ -17,16 +20,6 @@ import {
   Trials,
   TrialsDecided,
 } from "./models";
-import {
-  PaymentState,
-  PriceInterval,
-  RecurringTerms,
-  SubscriptionStatus,
-  isPaying,
-  isRunning,
-  monthlyCents,
-  recurringCents,
-} from "@elements/billing/models";
 
 /**
  * The math of every metric, as pure functions over plain arrays. Nothing
@@ -34,80 +27,57 @@ import {
  * the day or month to compute, so a test can check it with rows written by
  * hand.
  *
- * Recurring revenue has one definition, billing's recurringCents: the
- * price per month for the quantity while the status is active or pastDue
- * and the subscription has not ended. From the day billing was read
- * (Records.readAt) on, a subscription's MRR is that function of the row
- * billing stores, so mrrOf on that day is the number billing's own overview
- * shows.
+ * Recurring revenue is not defined here. Each subscription and each row of
+ * a subscription's history arrives with its recurringCents, what it adds to
+ * recurring revenue per month, and the metrics add those numbers up:
  *
- * Billing keeps the state a subscription has now and every payment it
- * made. It keeps no earlier price, quantity or status. A day before the day
- * billing was read is told from the payments, which are facts of that day:
+ * - From the day the subscriptions were read (Records.readAt) on, a
+ *   subscription's MRR is the recurringCents of its row.
+ * - On an earlier day it is the recurringCents of the subscription's last
+ *   row of history on or before that day, so a past month is told from what
+ *   was true in that month. A subscription with no row by that day adds
+ *   nothing.
+ * - A subscription or a row priced in another currency than the records'
+ *   currency adds nothing.
  *
- * - A payment counts when it belongs to the subscription, paid more than
- *   its tax, and was not refunded in full.
- * - A subscription starts paying on the day of its first counted payment.
- *   A subscription that is active or pastDue with no counted payment
- *   starts on the day its trial ended, or the day it started with no trial.
- * - The price and quantity billing stores count from the first payment of
- *   the latest run of payments that paid the same amount before tax. From
- *   that payment on, its MRR is billing's monthlyCents of the stored price,
- *   interval and quantity, which is what recurringCents returns.
- * - A payment before that run paid another amount, so the price, the
- *   quantity or a discount was different then, and billing does not store
- *   which. From that payment on, the MRR is the amount the payment paid
- *   before tax, per month: the amount for a monthly price and a twelfth of
- *   it for a yearly price. No quantity is worked out from the price the
- *   subscription has now.
- * - It stops paying on the day of endedAt, the day billing says it stopped
- *   being a subscription. A subscription canceled at the end of its period
- *   keeps paying until then. With no endedAt, a subscription whose status
- *   is not active, trialing or pastDue (billing's isRunning) stopped on the
- *   day of canceledAt. Without a canceledAt that is the day of
- *   currentPeriodEndsAt or the end of the period its last payment paid
- *   for, whichever comes first.
- *
- * A pastDue subscription still counts in MRR. failedPaymentsOf lists it as
- * revenue at risk.
+ * A pastDue subscription still counts in MRR when its recurringCents says
+ * so. failedPaymentsOf lists it as revenue at risk.
  */
 
-/* One change of a subscription's MRR: from this day on it is this much,
-   for this plan. */
+/* One row of a subscription's history: from this day on it adds this much,
+   for this plan, with this status. */
 interface Step {
   day: Day;
   cents: number;
-  held: PlanHeld;
+  held: PlanHeld | null;
+  status: string;
+}
+
+/* What a subscription adds on a day, and the plan it is for. */
+interface State {
+  cents: number;
+  held: PlanHeld | null;
 }
 
 /* A subscription as the metrics see it over time. */
 interface Timeline {
   id: string;
   customerId: string;
-  status: SubscriptionStatus;
 
-  /* What billing's recurringCents is told from: the status, price,
-     interval, quantity and endedAt billing stores now. */
-  terms: RecurringTerms;
-
-  /* The plan billing stores now, as the month page writes a plan. */
+  /* The status, the recurring revenue and the plan the subscription has now. */
+  status: string;
+  cents: number;
   plan: PlanHeld | null;
 
-  /* The price per month at the quantity billing stores. */
-  priceCents: number;
+  /* The rows of its history, the oldest first. */
   steps: Step[];
 
-  /* The first day the subscription no longer pays, or null while it does. */
+  /* The day the subscription stopped, or null while it runs. */
   end: Day | null;
-  startedOn: Day | null;
+  startedOn: Day;
 
-  /* The day the trial ends or ended. Null says there is no trial, and
-     undefined says the row does not tell. */
-  trialEndsOn: Day | null | undefined;
-  firstPaidOn: Day | null;
-
-  /* The day of each counted payment, the oldest first. */
-  paidOn: Day[];
+  /* The day the trial ends or ended, or null with no trial. */
+  trialEndsOn: Day | null;
   periodEndsOn: Day | null;
 }
 
@@ -124,19 +94,14 @@ export interface History {
   byCustomer: Map<string, Timeline[]>;
   people: Map<string, Person>;
 
-  /* The first day any subscription began or paid, or null with none. */
+  /* The first day any subscription began, or null with none. */
   firstOn: Day | null;
 
   /* The first day each customer added to MRR with any subscription. */
   firstPaidOn: Map<string, Day>;
-
-  /* True when at least one subscription came with a startedAt. */
-  hasStartDates: boolean;
   currency: string;
 
-  /* When billing was read, and the day of that moment. Both are null for
-     records that came with no readAt. */
-  readAt: Date | null;
+  /* The day the subscriptions were read, or null for records with no readAt. */
   readOn: Day | null;
 }
 
@@ -167,35 +132,78 @@ export function lastDayOf(month: Month): Day {
   return new Date(Date.UTC(year, index, 0)).toISOString().slice(0, 10);
 }
 
-/* The day a period that began on a day ends: the same day of the month one
-   month or one year later. A month that has no such day ends the period on
-   its last day, so a period from January 31 ends on February 28. */
-function periodEnd(day: Day, interval: PriceInterval): Day {
-  const month = addMonths(monthOf(day), interval === PriceInterval.Year ? 12 : 1);
-  const sameDay = `${month}${day.slice(7)}`;
-  const last = lastDayOf(month);
-
-  return sameDay < last ? sameDay : last;
+function isRunning(status: string): boolean {
+  return status === MetricStatus.Trialing || status === MetricStatus.Active || status === MetricStatus.PastDue;
 }
 
-/* The last moment of a day. */
-function endOf(day: Day): Date {
-  return new Date(`${day}T23:59:59.999Z`);
-}
-
-/* What a payment paid for the subscription itself. */
-function beforeTax(payment: MetricPayment): number {
-  return payment.grossCents - payment.taxCents;
-}
-
-/* The day a subscription's trial ends: null for no trial, and undefined
-   when the row was given no trialEndsAt at all. */
-function trialEndOf(subscription: MetricSubscription): Day | null | undefined {
-  if (subscription.trialEndsAt === undefined) {
-    return undefined;
+/* A price as the pages write a plan, or null for no recurring price. */
+function planOf(
+  productName: string,
+  amountCents: number | null,
+  interval: string | null,
+  quantity: number,
+): PlanHeld | null {
+  if (amountCents === null || !interval) {
+    return null;
   }
 
-  return subscription.trialEndsAt ? dayOf(subscription.trialEndsAt) : null;
+  return { productName, amountCents, interval, quantity };
+}
+
+/* A row of history as a step of its subscription. The product's name is
+   written when the row has the price the subscription has now. */
+function stepOf(change: MetricChange, subscription: MetricSubscription, currency: string): Step {
+  const samePrice = change.amountCents === subscription.amountCents && change.interval === subscription.interval;
+  const productName = samePrice ? subscription.productName : "";
+
+  return {
+    day: dayOf(change.occurredAt),
+    cents: change.currency === currency ? change.recurringCents : 0,
+    held: planOf(productName, change.amountCents, change.interval, change.quantity),
+    status: change.status,
+  };
+}
+
+/* The day a subscription stopped, or null while it runs: the day of
+   endedAt. With no endedAt, a subscription whose status is not trialing,
+   active or pastDue stopped on the day of canceledAt, or of its last row of
+   history with no canceledAt. */
+function endOf(subscription: MetricSubscription, steps: Step[]): Day | null {
+  if (subscription.endedAt) {
+    return dayOf(subscription.endedAt);
+  }
+
+  if (isRunning(subscription.status)) {
+    return null;
+  }
+
+  if (subscription.canceledAt) {
+    return dayOf(subscription.canceledAt);
+  }
+
+  return steps.length > 0 ? steps[steps.length - 1].day : null;
+}
+
+function time(at: Date | string): number {
+  return new Date(at).getTime();
+}
+
+/* The rows of history of each subscription, the oldest first. */
+function changesBySubscription(changes: MetricChange[]): Map<string, MetricChange[]> {
+  const bySubscription = new Map<string, MetricChange[]>();
+  const sorted = [...changes].sort((a, b) => time(a.occurredAt) - time(b.occurredAt));
+
+  for (const change of sorted) {
+    const list = bySubscription.get(change.subscriptionId);
+
+    if (list) {
+      list.push(change);
+    } else {
+      bySubscription.set(change.subscriptionId, [change]);
+    }
+  }
+
+  return bySubscription;
 }
 
 /**
@@ -203,25 +211,7 @@ function trialEndOf(subscription: MetricSubscription): Day | null | undefined {
  * to each of them.
  */
 export function historyOf(records: Records): History {
-  const paid = new Map<string, MetricPayment[]>();
-
-  for (const payment of records.payments) {
-    if (!payment.subscriptionId || payment.state === PaymentState.Refunded) {
-      continue;
-    }
-
-    if (beforeTax(payment) <= 0) {
-      continue;
-    }
-
-    const list = paid.get(payment.subscriptionId);
-
-    if (list) {
-      list.push(payment);
-    } else {
-      paid.set(payment.subscriptionId, [payment]);
-    }
-  }
+  const changes = changesBySubscription(records.changes);
 
   const history: History = {
     timelines: [],
@@ -229,135 +219,27 @@ export function historyOf(records: Records): History {
     people: new Map(),
     firstOn: null,
     firstPaidOn: new Map(),
-    hasStartDates: false,
     currency: records.currency ?? "USD",
-    readAt: records.readAt ?? null,
     readOn: records.readAt ? dayOf(records.readAt) : null,
   };
 
   for (const subscription of records.subscriptions) {
-    const payments = (paid.get(subscription.id) ?? []).sort(
-      (a, b) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime(),
-    );
-
     // A subscription priced in another currency adds nothing to a sum of
     // money in this one. It is still counted as a trial.
-    const priced = !subscription.currency || subscription.currency === history.currency;
-    const interval = priced ? subscription.interval : null;
-    const quantity = subscription.quantity ?? 1;
-
-    const terms: RecurringTerms = {
-      status: subscription.status,
-      amountCents: subscription.amountCents,
-      interval,
-      quantity,
-      endedAt: subscription.endedAt ?? null,
-    };
-
-    let plan: PlanHeld | null = null;
-
-    if (interval) {
-      plan = {
-        productName: subscription.productName ?? "",
-        amountCents: subscription.amountCents,
-        interval,
-        quantity,
-      };
-    }
-
-    const priceCents = monthlyCents(subscription.amountCents, interval, quantity);
-    const steps: Step[] = [];
-
-    if (interval && plan) {
-      // The first payment the stored price and quantity count from: the
-      // start of the latest run of payments that paid the same amount
-      // before tax.
-      let storedFrom = payments.length - 1;
-
-      while (storedFrom > 0 && beforeTax(payments[storedFrom - 1]) === beforeTax(payments[storedFrom])) {
-        storedFrom -= 1;
-      }
-
-      for (let index = 0; index < payments.length; index++) {
-        const payment = payments[index];
-        let step: Step = { day: dayOf(payment.occurredAt), cents: priceCents, held: plan };
-
-        if (index < storedFrom) {
-          // Billing does not store the plan this payment paid for, so the
-          // plan is the amount it paid, once, with no product name.
-          const amountCents = beforeTax(payment);
-
-          step = {
-            day: step.day,
-            cents: monthlyCents(amountCents, interval, 1),
-            held: { productName: "", amountCents, interval, quantity: 1 },
-          };
-        }
-
-        const last = steps[steps.length - 1];
-
-        if (!last || last.cents !== step.cents) {
-          steps.push(step);
-        }
-      }
-
-      // Billing counts a subscription that is active or pastDue whether or
-      // not a payment is recorded for it, from the day it began to be charged.
-      const chargedFrom = subscription.trialEndsAt ?? subscription.startedAt ?? records.readAt;
-
-      if (payments.length === 0 && isPaying(subscription.status) && chargedFrom) {
-        steps.push({ day: dayOf(chargedFrom), cents: priceCents, held: plan });
-      }
-    }
-
-    let end: Day | null = null;
-
-    if (subscription.endedAt) {
-      end = dayOf(subscription.endedAt);
-    } else if (!isRunning(subscription.status)) {
-      if (subscription.canceledAt) {
-        end = dayOf(subscription.canceledAt);
-      } else {
-        const periodEndsOn = subscription.currentPeriodEndsAt ? dayOf(subscription.currentPeriodEndsAt) : null;
-        let paidUntil: Day | null = null;
-
-        if (payments.length > 0 && subscription.interval) {
-          paidUntil = periodEnd(dayOf(payments[payments.length - 1].occurredAt), subscription.interval);
-        }
-
-        end = periodEndsOn ?? paidUntil;
-
-        if (paidUntil !== null && end !== null && paidUntil < end) {
-          end = paidUntil;
-        }
-      }
-    }
-
-    // The day of the first counted payment, which the trial rules read.
-    let firstPaidOn: Day | null = null;
-
-    if (payments.length > 0 && subscription.interval) {
-      firstPaidOn = dayOf(payments[0].occurredAt);
-    }
-
-    // The first day the subscription added to MRR.
-    const firstCountedOn = steps.length > 0 ? steps[0].day : null;
-
-    const startedOn = subscription.startedAt ? dayOf(subscription.startedAt) : null;
+    const priced = subscription.currency === history.currency;
+    const steps = (changes.get(subscription.id) ?? []).map((each) => stepOf(each, subscription, history.currency));
+    const startedOn = dayOf(subscription.startedAt);
 
     const timeline: Timeline = {
       id: subscription.id,
       customerId: subscription.customerId,
       status: subscription.status,
-      terms,
-      plan,
-      priceCents,
+      cents: priced ? subscription.recurringCents : 0,
+      plan: planOf(subscription.productName, subscription.amountCents, subscription.interval, subscription.quantity),
       steps,
-      end,
+      end: endOf(subscription, steps),
       startedOn,
-      trialEndsOn: trialEndOf(subscription),
-      firstPaidOn,
-      paidOn: payments.map((payment) => dayOf(payment.occurredAt)),
+      trialEndsOn: subscription.trialEndsAt ? dayOf(subscription.trialEndsAt) : null,
       periodEndsOn: subscription.currentPeriodEndsAt ? dayOf(subscription.currentPeriodEndsAt) : null,
     };
 
@@ -371,21 +253,23 @@ export function historyOf(records: Records): History {
       history.byCustomer.set(subscription.customerId, [timeline]);
     }
 
-    for (const day of [startedOn, firstCountedOn]) {
-      if (day && (history.firstOn === null || day < history.firstOn)) {
-        history.firstOn = day;
-      }
-    }
-
-    if (subscription.startedAt) {
-      history.hasStartDates = true;
+    if (history.firstOn === null || startedOn < history.firstOn) {
+      history.firstOn = startedOn;
     }
 
     if (!history.people.has(subscription.customerId)) {
       history.people.set(subscription.customerId, {
-        name: subscription.customerName ?? "",
-        email: subscription.customerEmail ?? "",
+        name: subscription.customerName,
+        email: subscription.customerEmail,
       });
+    }
+
+    // The first day the subscription added to MRR: its first row of history
+    // that adds something, or the day it was read with no such row.
+    let firstCountedOn = steps.find((step) => step.cents > 0)?.day ?? null;
+
+    if (firstCountedOn === null && timeline.cents > 0) {
+      firstCountedOn = history.readOn;
     }
 
     const known = history.firstPaidOn.get(subscription.customerId);
@@ -398,19 +282,13 @@ export function historyOf(records: Records): History {
   return history;
 }
 
-/* A subscription's MRR and plan at the end of a day, or null when it adds
-   nothing then. From the day billing was read on, this is billing's
-   recurringCents of the row billing stores. Before that day it is the last
-   step on or before the day. */
-function stateOn(history: History, timeline: Timeline, day: Day): Step | null {
-  if (history.readAt !== null && history.readOn !== null && day >= history.readOn) {
-    const cents = recurringCents(timeline.terms, day === history.readOn ? history.readAt : endOf(day));
-
-    return cents > 0 && timeline.plan ? { day, cents, held: timeline.plan } : null;
-  }
-
-  if (timeline.end !== null && timeline.end <= day) {
-    return null;
+/* What a subscription adds at the end of a day and the plan it is for, or
+   null when it adds nothing then. From the day the subscriptions were read
+   on, it is the subscription's own row. Before that day it is the last row
+   of its history on or before the day. */
+function stateOn(history: History, timeline: Timeline, day: Day): State | null {
+  if (history.readOn !== null && day >= history.readOn) {
+    return timeline.cents > 0 ? { cents: timeline.cents, held: timeline.plan } : null;
   }
 
   let state: Step | null = null;
@@ -439,7 +317,7 @@ function heldOn(history: History, customerId: string, day: Day): PlanHeld[] {
   for (const timeline of history.byCustomer.get(customerId) ?? []) {
     const state = stateOn(history, timeline, day);
 
-    if (state !== null) {
+    if (state !== null && state.held !== null) {
       held.push(state.held);
     }
   }
@@ -473,13 +351,10 @@ function sum(values: Iterable<number>): number {
 }
 
 /**
- * Monthly recurring revenue at the end of a day, in cents. On the day
- * billing was read it is the sum of billing's recurringCents over the
- * subscriptions: the price per month times the quantity of each
- * subscription that is active or pastDue and has not ended, with a yearly
- * price counted as a twelfth. On an earlier day it is the sum of what each
- * subscription's payments say it was paying then, as the comment at the top
- * of this file tells it.
+ * Monthly recurring revenue at the end of a day, in cents. From the day the
+ * subscriptions were read on, it is the sum of the recurringCents of the
+ * subscriptions. On an earlier day it is the sum of the recurringCents of
+ * each subscription's row of history in force on that day.
  */
 export function mrrOf(history: History, asOf: Day): number {
   return sum(customersOn(history, asOf).values());
@@ -531,8 +406,10 @@ export function mrrMovementsOf(history: History, month: Month, asOf?: Day): MrrM
     startCustomers: before.size,
     endCustomers: after.size,
     newCustomers: 0,
-    churnedCustomers: 0,
+    expandedCustomers: 0,
     reactivatedCustomers: 0,
+    contractedCustomers: 0,
+    churnedCustomers: 0,
     customers: [],
   };
 
@@ -565,9 +442,11 @@ export function mrrMovementsOf(history: History, month: Month, asOf?: Day): MrrM
     } else if (endCents > startCents) {
       kind = "expansion";
       result.expansionCents += endCents - startCents;
+      result.expandedCustomers += 1;
     } else {
       kind = "contraction";
       result.contractionCents += startCents - endCents;
+      result.contractedCustomers += 1;
     }
 
     const person = history.people.get(customerId);
@@ -590,6 +469,56 @@ export function mrrMovementsOf(history: History, month: Month, asOf?: Day): MrrM
   );
 
   return result;
+}
+
+/** How many rows one page of a table shows. */
+export const PAGE_SIZE = 25;
+
+/**
+ * One page of a list that is already in order. page is counted from 1.
+ * Anything that is not a whole number above zero is page 1, and a page past
+ * the last one is the last one.
+ */
+export function pageOf<T>(rows: T[], page: number, pageSize: number = PAGE_SIZE): Paged<T> {
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const read = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  const from = (read - 1) * pageSize;
+
+  return {
+    rows: rows.slice(from, from + pageSize),
+    total: rows.length,
+    page: read,
+    pageSize,
+  };
+}
+
+const KINDS: MovementKind[] = ["new", "expansion", "reactivation", "contraction", "churned"];
+
+/** The movement a word names, or undefined when it names none. */
+export function movementKindOf(value: unknown): MovementKind | undefined {
+  return KINDS.find((kind) => kind === value);
+}
+
+/**
+ * One page of the customers whose MRR changed in a month, the largest
+ * change first and customers with the same change in the order of their
+ * ids. With a kind, only the customers of that movement.
+ */
+export function movementPageOf(
+  movements: MrrMovements,
+  page: number,
+  kind?: MovementKind,
+): Paged<CustomerMovement> {
+  const kept = kind ? movements.customers.filter((each) => each.kind === kind) : movements.customers;
+
+  return pageOf(kept, page);
+}
+
+/** The numbers of a month's movements without its list of customers. */
+export function totalsOf(movements: MrrMovements): MrrTotals {
+  const { customers, ...totals } = movements;
+
+  return totals;
 }
 
 /**
@@ -695,57 +624,38 @@ export function ltvOf(history: History, asOf: Day): number | null {
   return Math.round(arpuOf(history, asOf) / churn);
 }
 
-/* True when a subscription began with a trial. */
-function hadTrial(timeline: Timeline): boolean {
-  if (timeline.trialEndsOn !== undefined) {
-    return timeline.trialEndsOn !== null;
-  }
-
-  return timeline.firstPaidOn === null || timeline.startedOn === null || timeline.firstPaidOn > timeline.startedOn;
-}
-
-/* True when a subscription's trial has converted by a day. */
-function convertedBy(timeline: Timeline, asOf: Day): boolean {
-  const trialEndsOn = timeline.trialEndsOn;
-
-  if (!trialEndsOn) {
-    return timeline.firstPaidOn !== null && timeline.firstPaidOn <= asOf;
-  }
-
-  if (trialEndsOn > asOf) {
+/* True when a subscription's trial has converted by a day: its trial has
+   ended, and its status became active by that day. A row of its history
+   says so, or the status it has now from the day it was read on. */
+function convertedBy(history: History, timeline: Timeline, asOf: Day): boolean {
+  if (timeline.trialEndsOn === null || timeline.trialEndsOn > asOf) {
     return false;
   }
 
-  if (timeline.paidOn.some((day) => day >= trialEndsOn && day <= asOf)) {
+  if (timeline.steps.some((step) => step.status === MetricStatus.Active && step.day <= asOf)) {
     return true;
   }
 
-  return timeline.status === SubscriptionStatus.Active;
+  const readBy = history.readOn === null || asOf >= history.readOn;
+
+  return readBy && timeline.status === MetricStatus.Active;
 }
 
 /* The day a trial's outcome became known, or null when the subscription
    had no trial or its trial is not decided by a day: the day its trial
-   ends, or the day the subscription ended when that came first. A row
-   that was given no trialEndsAt is decided on the day of its first payment,
-   which is the day it converted, or on the day it ended without one. */
+   ends, or the day the subscription ended when that came first. */
 function decidedOn(timeline: Timeline, asOf: Day): Day | null {
-  if (!hadTrial(timeline)) {
+  let day = timeline.trialEndsOn;
+
+  if (day === null) {
     return null;
   }
 
-  let day: Day | null;
-
-  if (timeline.trialEndsOn) {
-    day = timeline.trialEndsOn;
-
-    if (timeline.end !== null && timeline.end < day) {
-      day = timeline.end;
-    }
-  } else {
-    day = timeline.firstPaidOn ?? timeline.end;
+  if (timeline.end !== null && timeline.end < day) {
+    day = timeline.end;
   }
 
-  return day !== null && day <= asOf ? day : null;
+  return day <= asOf ? day : null;
 }
 
 /**
@@ -757,28 +667,15 @@ function decidedOn(timeline: Timeline, asOf: Day): Day | null {
  * - A trial is decided on the day of its trialEndsAt, or on the day the
  *   subscription ended when that came first. A trial that is still running
  *   on asOf is decided in no month.
- * - It converted when it ended by asOf and either has a counted payment
- *   from the day of trialEndsAt to asOf, or has the status active. The status
- *   is the one the subscription has now.
+ * - It converted when its trial ended by asOf and its status became active
+ *   by asOf: a row of its history has the status active, or the
+ *   subscription has it now.
  * - conversionRate is converted divided by decided, and null when no trial
  *   was decided in the month.
- *
- * A subscription whose row was given no trialEndsAt field at all had a trial
- * when its startedAt day is before the day of its first counted payment or
- * it has never paid. It is decided on the day of that payment, which is the
- * day it converted, or on the day it ended without one.
- *
- * When no subscription has a startedAt, no trial can be told from a
- * subscription that never had one, so decided and converted are 0 and the
- * rate is null.
  */
 export function trialsDecidedOf(history: History, month: Month, asOf: Day): TrialsDecided {
   let decided = 0;
   let converted = 0;
-
-  if (!history.hasStartDates) {
-    return { month, decided, converted, conversionRate: null };
-  }
 
   for (const timeline of history.timelines) {
     const day = decidedOn(timeline, asOf);
@@ -789,7 +686,7 @@ export function trialsDecidedOf(history: History, month: Month, asOf: Day): Tria
 
     decided += 1;
 
-    if (convertedBy(timeline, asOf)) {
+    if (convertedBy(history, timeline, asOf)) {
       converted += 1;
     }
   }
@@ -809,19 +706,15 @@ export function trialsDecidedOf(history: History, month: Month, asOf: Day): Tria
  *   in neither number, so it does not count as a trial that failed to
  *   convert.
  * - active: the subscriptions whose status is trialing now, each with the
- *   day its trialEndsAt falls on, or its currentPeriodEndsAt with no trialEndsAt,
- *   the soonest first.
- *
- * A subscription with no startedAt is in no month's started. started,
- * decided, converted and conversionRate are null when no subscription has a
- * startedAt.
+ *   day its trialEndsAt falls on, or its currentPeriodEndsAt with no
+ *   trialEndsAt, the soonest first.
  */
 export function trialsOf(history: History, month: Month, asOf: Day): Trials {
   const active: ActiveTrial[] = [];
   let started = 0;
 
   for (const timeline of history.timelines) {
-    if (timeline.status === SubscriptionStatus.Trialing) {
+    if (timeline.status === MetricStatus.Trialing) {
       const person = history.people.get(timeline.customerId);
 
       active.push({
@@ -830,15 +723,15 @@ export function trialsOf(history: History, month: Month, asOf: Day): Trials {
         customerName: person?.name ?? "",
         customerEmail: person?.email ?? "",
         endsOn: timeline.trialEndsOn ?? timeline.periodEndsOn,
-        monthlyCents: timeline.priceCents,
+        plan: timeline.plan,
       });
     }
 
-    if (!timeline.startedOn || monthOf(timeline.startedOn) !== month || timeline.startedOn > asOf) {
+    if (monthOf(timeline.startedOn) !== month || timeline.startedOn > asOf) {
       continue;
     }
 
-    if (hadTrial(timeline)) {
+    if (timeline.trialEndsOn !== null) {
       started += 1;
     }
   }
@@ -846,10 +739,6 @@ export function trialsOf(history: History, month: Month, asOf: Day): Trials {
   active.sort(
     (a, b) => (a.endsOn ?? "9999").localeCompare(b.endsOn ?? "9999") || a.subscriptionId.localeCompare(b.subscriptionId),
   );
-
-  if (!history.hasStartDates) {
-    return { month, started: null, decided: null, converted: null, conversionRate: null, active };
-  }
 
   const ended = trialsDecidedOf(history, month, asOf);
 
@@ -908,15 +797,14 @@ export function monthDetailOf(history: History, month: string, asOf: Day): Month
 
 /**
  * Revenue at risk: the subscriptions whose status is pastDue now, each
- * with its MRR on asOf, and the sum. Billing keeps the status a
- * subscription has now, so this is right for today and not for a day in
- * the past.
+ * with its MRR on asOf, and the sum. The status is the one a subscription
+ * has now, so this is right for today and not for a day in the past.
  */
 export function failedPaymentsOf(history: History, asOf: Day): FailedPayments {
   const subscriptions: PastDue[] = [];
 
   for (const timeline of history.timelines) {
-    if (timeline.status !== SubscriptionStatus.PastDue) {
+    if (timeline.status !== MetricStatus.PastDue) {
       continue;
     }
 
@@ -961,8 +849,8 @@ function stat(value: number | null, previous: number | null): Stat {
  * trials whose trial ended in the month of asOf, up to asOf, compared with
  * the trials whose trial ended in the month before: the rule of
  * trialsDecidedOf, which the month page uses too. It is null for a month
- * in which no trial has ended. Revenue at
- * risk has no earlier number, because billing keeps no past statuses.
+ * in which no trial has ended. Revenue at risk has no earlier number,
+ * because it is told from the status a subscription has now.
  */
 export function overviewOf(history: History, asOf: Day): Overview {
   const month = monthOf(asOf);

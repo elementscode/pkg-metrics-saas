@@ -1,7 +1,7 @@
 import type { ChartConfig } from "@elements/ui/chart";
 import { AreaChart } from "@elements/ui/chart-area";
 import { monthName } from "../../format";
-import { MrrMovements } from "../../models";
+import { MrrTotals } from "../../models";
 
 const CONFIG: ChartConfig = {
   mrr: { label: "MRR", color: "var(--chart-1)" },
@@ -13,7 +13,7 @@ interface Point {
   mrr: number;
 }
 
-function points(months: MrrMovements[]): Point[] {
+function points(months: MrrTotals[]): Point[] {
   return months.map((each) => ({ month: monthName(each.month), mrr: each.endCents / 100 }));
 }
 
@@ -40,12 +40,12 @@ function whole(currency: string): Intl.NumberFormat {
  * that month's detail.
  */
 <MrrChart (
-  months: MrrMovements[],
+  months: MrrTotals[],
   onMonth: (month: string) => unknown = () => {},
   currency: string = "USD",
 )>
   <AreaChart
-    class="saas-metrics-mrr-chart"
+    class="metrics-saas-mrr-chart"
     data={points(months)}
     config={CONFIG}
     x="month"

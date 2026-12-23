@@ -1,7 +1,5 @@
-import { PaymentState, PriceInterval, SubscriptionStatus } from "@elements/billing/models";
-
 /** What a person can do in the metrics. The app's authorize hook is given one. */
-export enum SaasMetricsAction {
+export enum MetricsSaasAction {
   /** Open the metrics page and read every number on it. */
   Read,
 }
@@ -16,77 +14,99 @@ export type Day = string;
 export type Month = string;
 
 /**
- * The fields of a billing subscription the metrics read. A row of billing's
- * listSubscriptions() fits. amountCents and interval are those of the
- * subscription's price.
+ * The statuses of a subscription the metrics tell apart. A subscription
+ * with any other status is not running: it is not yet a subscription, or it
+ * stopped.
+ */
+export enum MetricStatus {
+  /** It is in its trial and pays nothing yet. */
+  Trialing = "trialing",
+
+  /** It is paid. */
+  Active = "active",
+
+  /** Its latest payment failed and it is being tried again. */
+  PastDue = "pastDue",
+}
+
+/**
+ * One subscription as it is now, as the app's `subscriptions` hook returns
+ * it.
  *
- * status is billing's SubscriptionStatus and interval is billing's
- * PriceInterval. A row of billing always has startedAt, trialEndsAt,
- * quantity and endedAt. A row written by hand can leave them out, and the
- * metric then falls back to what the payments say:
- *
- * - startedAt is when the subscription began, its trial included. A row
- *   with none is in no month's trial numbers.
- * - trialEndsAt is when the trial ends or ended. Null says the subscription
- *   has no trial. Left out, a trial is told from the first payment.
- * - quantity is how many of the price the subscription is for now. Null or
- *   left out, it is 1.
+ * - recurringCents is what the subscription adds to recurring revenue per
+ *   month now, in whole cents. The app passes the number from the package
+ *   that defines recurring revenue. The metrics add it up and never work it
+ *   out from the price.
+ * - status is compared with MetricStatus.
+ * - amountCents, interval ("month" or "year") and quantity are the price
+ *   for one, how often it is charged and how many. The pages write them as
+ *   the customer's plan. No number is computed from them.
  * - currency is the currency of the price. A subscription in another
- *   currency than Records.currency adds nothing to MRR.
- * - endedAt is when the subscription stopped. Null or left out, a
- *   subscription that is no longer paid stopped on the day of canceledAt.
+ *   currency than the currency option adds nothing to a sum of money.
+ * - startedAt is when the subscription began, its trial included.
+ *   trialEndsAt is when the trial ends or ended, and null with no trial.
+ * - endedAt is when the subscription stopped, and null while it runs.
  */
 export interface MetricSubscription {
   id: string;
   customerId: string;
-  status: SubscriptionStatus;
+  customerName: string;
+  customerEmail: string;
+
+  /** The name of the price's product, which the pages write as the plan. */
+  productName: string;
+  status: string;
   amountCents: number;
-  interval: PriceInterval | null;
+  interval: string | null;
+  quantity: number;
+  currency: string;
+  startedAt: Date;
+  trialEndsAt: Date | null;
   currentPeriodEndsAt: Date | null;
   canceledAt: Date | null;
-  currency?: string;
-  customerName?: string;
-  customerEmail?: string;
-
-  /** The name of the price's product, which the month page writes as the plan. */
-  productName?: string;
-  startedAt?: Date | null;
-  trialEndsAt?: Date | null;
-  quantity?: number | null;
-  endedAt?: Date | null;
+  endedAt: Date | null;
+  recurringCents: number;
 }
 
 /**
- * The fields of a billing payment the metrics read. A row of billing's
- * listPayments() fits. state says whether the payment was refunded: a
- * payment whose state is refunded is not counted.
+ * One row of a subscription's history, as the app's `subscriptionChanges`
+ * hook returns it: what the subscription's status, price and quantity were
+ * from occurredAt until the next row of the same subscription. The first
+ * row of a subscription is at the moment it was added.
+ *
+ * recurringCents is what the subscription added to recurring revenue per
+ * month from occurredAt on, by the same definition as
+ * MetricSubscription.recurringCents. amountCents, interval and currency are
+ * null for a row with no price.
  */
-export interface MetricPayment {
-  id: string;
-  subscriptionId: string | null;
+export interface MetricChange {
+  subscriptionId: string;
   occurredAt: Date;
-  grossCents: number;
-  taxCents: number;
-  state: PaymentState;
+  status: string;
+  amountCents: number | null;
+  interval: string | null;
+  currency: string | null;
+  quantity: number;
+  recurringCents: number;
 }
 
 /** Everything the metrics are computed from. */
 export interface Records {
   subscriptions: MetricSubscription[];
-  payments: MetricPayment[];
+  changes: MetricChange[];
 
   /**
-   * The currency every amount is in: billing's currency option. A
-   * subscription whose price is in another currency adds nothing to MRR.
-   * Left out, it is "USD".
+   * The currency every amount is in: the currency option. A subscription
+   * or a row of history in another currency adds nothing to MRR. Left out,
+   * it is "USD".
    */
   currency?: string;
 
   /**
-   * When the subscriptions were read from billing. From the day of this
-   * moment on, a subscription's MRR is billing's recurringCents of the row,
-   * so MRR on that day is the number billing shows. Left out, every day is
-   * told from the payments.
+   * When the subscriptions were read. From the day of this moment on, a
+   * subscription's MRR is the recurringCents of its row. An earlier day is
+   * told from the rows of history. Left out, every day is told from the
+   * rows of history.
    */
   readAt?: Date;
 }
@@ -96,17 +116,19 @@ export type MovementKind = "new" | "expansion" | "contraction" | "churned" | "re
 
 /**
  * One subscription a customer pays for on a day: the product, its price and
- * how many of the price. Billing stores the product, price and quantity a
- * subscription has now. For a day when the subscription's payments paid
- * another amount, productName is "", amountCents is the amount a payment
- * paid before tax and quantity is 1.
+ * how many of the price. On a past day the price and the quantity are those
+ * of the row of history in force then. productName is the name of the
+ * product the subscription has now when the price was the same then, and ""
+ * when it was another price.
  */
 export interface PlanHeld {
   productName: string;
 
   /** The price for one, per interval. */
   amountCents: number;
-  interval: PriceInterval;
+
+  /** "month" or "year". */
+  interval: string;
   quantity: number;
 }
 
@@ -154,19 +176,39 @@ export interface MrrMovements {
   startCustomers: number;
   endCustomers: number;
 
-  /** Customers counted in newCents, churnedCents and reactivationCents. */
+  /** Customers counted in each of the five movements. */
   newCustomers: number;
-  churnedCustomers: number;
+  expandedCustomers: number;
   reactivatedCustomers: number;
+  contractedCustomers: number;
+  churnedCustomers: number;
 
   /** Every customer whose MRR changed, the largest change first. */
   customers: CustomerMovement[];
 }
 
 /**
- * A trial that is running, with the day it ends: the day of trialEndsAt, or of
- * currentPeriodEndsAt when the subscription has no trialEndsAt. endsOn is null
- * when billing has neither.
+ * The numbers of a month's movements without the list of customers: what a
+ * chart and a stat card read. A MrrMovements fits.
+ */
+export type MrrTotals = Omit<MrrMovements, "customers">;
+
+/**
+ * One page of a list. total is the count of every row of the list, page is
+ * the page that was read, counted from 1 (the last page when a later one
+ * was asked for), and pageSize is the most rows on one page.
+ */
+export interface Paged<T> {
+  rows: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/**
+ * A trial that is running, with the day it ends: the day of trialEndsAt, or
+ * of currentPeriodEndsAt when the subscription has no trialEndsAt. endsOn is
+ * null when the subscription has neither.
  */
 export interface ActiveTrial {
   subscriptionId: string;
@@ -175,19 +217,14 @@ export interface ActiveTrial {
   customerEmail: string;
   endsOn: Day | null;
 
-  /**
-   * What the subscription adds to MRR when it converts: the price per month
-   * times its quantity.
-   */
-  monthlyCents: number;
+  /** What the subscription is for, or null when it has no recurring price. */
+  plan: PlanHeld | null;
 }
 
 /**
  * The trials of a month. A trial counts toward decided, converted and
  * conversionRate in the month its trial ended, which is the rule of
- * TrialsDecided. started, decided, converted and conversionRate are null
- * when no subscription has a startedAt, because a trial cannot be told from
- * a subscription that never had one without it.
+ * TrialsDecided.
  */
 export interface Trials {
   month: Month;
@@ -197,21 +234,20 @@ export interface Trials {
    * not divide by it, because a trial that began in the month can end in
    * the next one.
    */
-  started: number | null;
+  started: number;
 
   /**
    * The trials whose outcome became known in the month, up to the "as of"
    * day: the day the trial ends is in the month, or the subscription ended
    * in the month before its trial did.
    */
-  decided: number | null;
+  decided: number;
 
   /**
-   * Of the decided trials, the ones that converted by the "as of" day: a
-   * payment on or after the day the trial ended, or a status of active
-   * after that day.
+   * Of the decided trials, the ones that converted by the "as of" day: the
+   * subscription's status became active.
    */
-  converted: number | null;
+  converted: number;
 
   /**
    * converted divided by decided, 0.25 for 25%. A running trial is not in
