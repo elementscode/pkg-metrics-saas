@@ -154,24 +154,17 @@ today's.
 
 | Function | Result |
 |---|---|
-| `mrr(asOf?: Day): number` | MRR when the day `asOf` ends: the sum, over the subscriptions that pay on that day, of the price per month times the quantity. |
-| `mrrMovements(month?: Month): MrrMovements` | The change of MRR in the month, in five groups. Each customer's MRR on the last day of the month before is compared with the customer's MRR on the last day of the month. `new`: zero before, and the customer never paid before the month. `reactivation`: zero before, and the customer paid in an earlier month. `churned`: zero after. `expansion` and `contraction`: above zero both times, higher or lower after. `endCents = startCents + newCents + expansionCents + reactivationCents - contractionCents - churnedCents` exactly. The current month ends today. |
 | `mrrByMonth(months = 12, asOf?: Day): MrrMovements[]` | The movements of each of the last months, the oldest first, ending with the month of `asOf`. |
-| `customerChurnRate(month?: Month): number` | The customers who paid at the start of the month and pay nothing at the end, divided by the customers who paid at the start. 0 when no customer paid at the start. |
-| `revenueChurnRate(month?: Month): number` | Churned MRR plus contraction MRR, divided by MRR at the start of the month. Expansion is not subtracted. 0 when MRR at the start is 0. |
-| `netRevenueRetention(month?: Month): number \| null` | `(start + expansion - contraction - churned) / start`: MRR at the end of the month from the customers who paid at the start, divided by MRR at the start. Null when MRR at the start is 0. |
-| `arpu(asOf?: Day): number` | MRR divided by the paying customers on the day, rounded to a cent. 0 with no paying customer. |
-| `ltv(asOf?: Day): number \| null` | `arpu(asOf)` divided by the average `customerChurnRate` of the six calendar months before the month of `asOf`. Null when that average is 0. |
-| `trials(month?: Month): Trials` | A subscription had a trial when its `trialEndsAt` is set. `started`: the trials whose `startedAt` is in the month. `decided`: the trials whose outcome became known in the month, up to today. A trial is decided on the day of `trialEndsAt`, or on the day the subscription ended when that came first, so a trial counts in the month its trial ended. A trial that is still running is decided in no month. `converted`: the decided trials that have a counted payment on or after the day of `trialEndsAt`, or the status `active`. `conversionRate`: `converted / decided`, so a running trial does not count as one that failed to convert. It is null when no trial was decided in the month. Example: 7 trials ended this month, 4 of them converted and 3 more are still running, so the rate is 4 of 7, 57.1%. `active`: the subscriptions whose status is `trialing` now, each with the day `trialEndsAt` falls on and the price per month times the quantity. The first four are null when no subscription has a `startedAt`. |
 | `failedPayments(asOf?: Day): FailedPayments` | The subscriptions whose status is `pastDue` now, each with its MRR, and `atRiskCents`, the sum. |
-| `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. `trialConversionRate` follows the rule of `trials` for both months: the trials whose trial ended in the month, up to `asOf`. The month page counts the same trials. Its `value` is null while no trial has ended in the month of `asOf`, and the page then writes "No rate yet" with "No trial has ended this month" under it. |
-| `mrrCard(asOf?: Day): MrrCardData` | The `data` attribute of `<MrrCard>`. |
+| `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. `trialConversionRate` follows the rule of `trialsOf` for both months: the trials whose trial ended in the month, up to `asOf`. The month page counts the same trials. Its `value` is null while no trial has ended in the month of `asOf`, and the page then writes "No rate yet" with "No trial has ended this month" under it. |
 | `loadHistory(): History` | Billing's subscriptions and payments, read once, with billing's currency and the moment of the read, to pass to the functions of the next section. A page or a function that needs several numbers calls it once and passes the result on. |
 | `today(): Day` | Today as a UTC day. |
 
 ## Functions over plain arrays
 
-Each function above reads billing and calls one of these. They read no
+Each function above reads billing and calls one of these. An app that needs
+one number calls `loadHistory()` and passes the result to the function of
+that number: `mrrOf(loadHistory(), today())`. They read no
 database and no clock, so a test passes arrays written in the test file.
 `historyOf` takes `{ subscriptions, payments, currency?, readAt? }`, and rows
 of billing's `listSubscriptions()` and `listPayments()` fit. `currency` is the
@@ -203,6 +196,17 @@ addMonths(month: Month, count: number): Month;
 lastDayOf(month: Month): Day;
 ```
 
+| Function | Result |
+|---|---|
+| `mrrOf` | MRR when the day `asOf` ends, as "How MRR is computed" says. |
+| `mrrMovementsOf` | The change of MRR in the month, in five groups. Each customer's MRR on the last day of the month before is compared with the customer's MRR on the last day of the month, or on `asOf` when that day comes first. `new`: zero before, and the customer never paid before the month. `reactivation`: zero before, and the customer paid in an earlier month. `churned`: zero after. `expansion` and `contraction`: above zero both times, higher or lower after. `endCents = startCents + newCents + expansionCents + reactivationCents - contractionCents - churnedCents` exactly. |
+| `customerChurnRateOf` | The customers who paid at the start of the month and pay nothing at the end, divided by the customers who paid at the start. 0 when no customer paid at the start. |
+| `revenueChurnRateOf` | Churned MRR plus contraction MRR, divided by MRR at the start of the month. Expansion is not subtracted. 0 when MRR at the start is 0. |
+| `netRevenueRetentionOf` | `(start + expansion - contraction - churned) / start`: MRR at the end of the month from the customers who paid at the start, divided by MRR at the start. Null when MRR at the start is 0. |
+| `arpuOf` | MRR divided by the paying customers on the day, rounded to a cent. 0 with no paying customer. |
+| `ltvOf` | `arpuOf` on `asOf` divided by the average `customerChurnRateOf` of the six calendar months before the month of `asOf`. Null when that average is 0. |
+| `trialsOf` | A subscription had a trial when its `trialEndsAt` is set. `started`: the trials whose `startedAt` is in the month. `decided`: the trials whose outcome became known in the month, up to `asOf`. A trial is decided on the day of `trialEndsAt`, or on the day the subscription ended when that came first, so a trial counts in the month its trial ended. A trial that is still running is decided in no month. `converted`: the decided trials that have a counted payment on or after the day of `trialEndsAt`, or the status `active`. `conversionRate`: `converted / decided`, so a running trial does not count as one that failed to convert. It is null when no trial was decided in the month. Example: 7 trials ended this month, 4 of them converted and 3 more are still running, so the rate is 4 of 7, 57.1%. `active`: the subscriptions whose status is `trialing` now, each with the day `trialEndsAt` falls on and the price per month times the quantity. The first four are null when no subscription has a `startedAt`. |
+
 `trialsDecidedOf` is the one rule for the month a trial counts in. A trial
 counts in the month its trial ended: it is decided on the day of its
 `trialEndsAt`, or on the day the subscription ended when that came first.
@@ -231,8 +235,8 @@ month".
 
 The types `Records`, `MetricSubscription`, `MetricPayment`,
 `MrrMovements`, `CustomerMovement`, `PlanHeld`, `Trials`, `TrialsDecided`,
-`ActiveTrial`, `FailedPayments`, `PastDue`, `Stat`, `Overview`,
-`MrrCardData` and `MonthDetail` are exported from `@elements/saas-metrics`
+`ActiveTrial`, `FailedPayments`, `PastDue`, `Stat`, `Overview`
+and `MonthDetail` are exported from `@elements/saas-metrics`
 and from `@elements/saas-metrics/models`. `OverviewData` and `MonthData` are
 exported from their pages, `@elements/saas-metrics/pages/overview` and
 `@elements/saas-metrics/pages/month`.
@@ -314,13 +318,11 @@ page and passes the result of the function named in the table:
 
 | Template | Import | Attributes |
 |---|---|---|
-| `<MrrCard>` | `@elements/saas-metrics/templates/mrr-card` | `data`: `mrrCard()` |
 | `<MrrChart>` | `@elements/saas-metrics/templates/mrr-chart` | `months`: `mrrByMonth()`, `currency?`, `onMonth?` |
 | `<MovementsChart>` | `@elements/saas-metrics/templates/movements-chart` | `months`: `mrrByMonth()`, `currency?`, `onMonth?` |
 | `<CustomersChart>` | `@elements/saas-metrics/templates/customers-chart` | `months`: `mrrByMonth()`, `onMonth?` |
 
 The stat cards of both pages are `<StatCard>` from `@elements/ui/stat-card`.
-`<MrrCard>` renders one.
 
 `onMonth: (month: string) => unknown` is called with the month, `"2026-08"`,
 when a person clicks it in the chart. `<Overview>` passes a function that
@@ -342,7 +344,7 @@ enum. The package has no table and no enum of its own.
 | Field | When the field is set | When the field is null or left out |
 |---|---|---|
 | `startedAt` | The month a trial started in, for `started`. | The subscription is in no month's `started`. When no subscription has a `startedAt`, the four trial numbers are null and the page writes "Needs a start date from billing" on the trial conversion card. |
-| `trialEndsAt` | The subscription had a trial, and the trial converted as `trials` says above. | Null: the subscription had no trial. Left out of a `MetricSubscription`: the subscription had a trial when its `startedAt` day is before the day of its first counted payment or it never paid, converted when it has a counted payment, and is decided when it converted or ended. A row from billing always has the field. |
+| `trialEndsAt` | The subscription had a trial, and the trial converted as `trialsOf` says above. | Null: the subscription had no trial. Left out of a `MetricSubscription`: the subscription had a trial when its `startedAt` day is before the day of its first counted payment or it never paid, converted when it has a counted payment, and is decided when it converted or ended. A row from billing always has the field. |
 | `quantity` | The quantity today, and from the first payment of the latest run of payments with the same amount. | The quantity is 1. A row from billing always has a quantity, 1 by default. |
 | `endedAt` | The day the subscription churned. | The day of `canceledAt`, as "How MRR is computed" says. A subscription canceled at the end of its period is then counted as churned on the day of the request. |
 
@@ -364,6 +366,8 @@ Billing does not store these, so the package cannot compute them:
 ## Tests
 
 `src/metrics.test.ts` checks each function over arrays written in the file,
-against numbers worked out in its comments. `src/test.ts` writes rows through
+against numbers worked out in its comments. `src/history.test.ts` checks that
+MRR today is the sum of billing's `recurringCents`, and that a change of price
+leaves the months before the change as they were. `src/test.ts` writes rows through
 billing's functions and checks the functions that read billing, the
 `authorize` hook and the two pages.

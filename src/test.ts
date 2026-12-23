@@ -15,7 +15,8 @@ import loadMonth from "./pages/month";
 import { Month as MonthPage } from "./pages/month/template";
 import loadOverview from "./pages/overview";
 import { Overview as OverviewPage } from "./pages/overview/template";
-import { arpu, mrr, mrrCard, mrrMovements, overview, trials } from "./services";
+import { arpuOf, mrrMovementsOf, mrrOf, trialsOf } from "./metrics";
+import { loadHistory, overview, today } from "./services";
 
 /* A page's load function is given a response. The pages do not use it. */
 const RES = {} as Response;
@@ -95,7 +96,7 @@ test("saas-metrics", () => {
     equal(asked, [SaasMetricsAction.Read]);
   });
 
-  test("mrr() and billing's monthlyRecurringRevenue() are the same number for paying subscriptions", async () => {
+  test("MRR today and billing's monthlyRecurringRevenue() are the same number for paying subscriptions", async () => {
     const product = upsertProduct({ name: "Team plan" });
     const yearly = upsertPrice({ productId: product.id, amountCents: 10000, interval: PriceInterval.Year });
     const now = new Date();
@@ -121,7 +122,7 @@ test("saas-metrics", () => {
     }
 
     equal(monthlyRecurringRevenue().monthlyCents, 2500);
-    equal(mrr(), 2500);
+    equal(mrrOf(loadHistory(), today()), 2500);
   });
 
   test("the functions read billing's records", async () => {
@@ -129,11 +130,13 @@ test("saas-metrics", () => {
     await paying("first", "2025-11-03");
     await paying("second", "2026-03-10", SubscriptionStatus.PastDue);
 
-    equal(mrr("2026-02-28"), 25000);
-    equal(mrr("2026-03-31"), 50000);
-    equal(arpu("2026-03-31"), 25000);
+    const history = loadHistory();
 
-    const march = mrrMovements("2026-03");
+    equal(mrrOf(history, "2026-02-28"), 25000);
+    equal(mrrOf(history, "2026-03-31"), 50000);
+    equal(arpuOf(history, "2026-03-31"), 25000);
+
+    const march = mrrMovementsOf(history, "2026-03", today());
 
     equal(march.startCents, 25000);
     equal(march.newCents, 25000);
@@ -143,7 +146,7 @@ test("saas-metrics", () => {
 
     equal(numbers.mrr, { value: 50000, previous: 25000, change: 25000 });
     equal(numbers.revenueAtRisk.value, 25000);
-    equal(mrrCard("2026-03-31"), { currency: "USD", mrr: { value: 50000, previous: 25000, change: 25000 } });
+    equal(numbers.currency, "USD");
   });
 
   test("the functions read the start, trial end, quantity and end billing stores", async () => {
@@ -174,12 +177,14 @@ test("saas-metrics", () => {
     });
 
     // Two times $250, though the payment was $400.
-    equal(mrr("2026-03-31"), 50000);
-    equal(mrr("2026-04-14"), 50000);
-    equal(mrr("2026-04-15"), 0);
-    equal(mrrMovements("2026-04").churnedCents, 50000);
+    const history = loadHistory();
 
-    const march = trials("2026-03");
+    equal(mrrOf(history, "2026-03-31"), 50000);
+    equal(mrrOf(history, "2026-04-14"), 50000);
+    equal(mrrOf(history, "2026-04-15"), 0);
+    equal(mrrMovementsOf(history, "2026-04", today()).churnedCents, 50000);
+
+    const march = trialsOf(history, "2026-03", today());
 
     equal(march.started, 1);
     equal(march.converted, 1);

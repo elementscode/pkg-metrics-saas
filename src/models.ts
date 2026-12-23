@@ -321,9 +321,3 @@ export interface Overview {
   trialConversionRate: Stat;
   revenueAtRisk: Stat;
 }
-
-/** What MrrCard shows: what mrrCard() returns. */
-export interface MrrCardData {
-  currency: string;
-  mrr: Stat;
-}

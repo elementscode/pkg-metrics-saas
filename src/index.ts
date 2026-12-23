@@ -23,19 +23,4 @@ export {
   trialsDecidedOf,
   trialsOf,
 } from "./metrics";
-export {
-  arpu,
-  customerChurnRate,
-  failedPayments,
-  loadHistory,
-  ltv,
-  mrr,
-  mrrByMonth,
-  mrrCard,
-  mrrMovements,
-  netRevenueRetention,
-  overview,
-  revenueChurnRate,
-  today,
-  trials,
-} from "./services";
+export { failedPayments, loadHistory, mrrByMonth, overview, today } from "./services";
