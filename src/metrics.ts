@@ -17,6 +17,13 @@ import {
   Trials,
   TrialsDecided,
 } from "./models";
+import {
+  PaymentState,
+  PriceInterval,
+  SubscriptionStatus,
+  isRunning,
+  monthlyCents,
+} from "@elements/billing/models";
 
 /**
  * The math of every metric, as pure functions over plain arrays. Nothing
@@ -39,16 +46,19 @@ import {
  *   run has its own quantity: its amount before tax divided by the price,
  *   rounded, and at least 1. A subscription with no stored quantity has
  *   that quantity for every payment.
- * - Its MRR is the price times the quantity for a monthly price, and a
- *   twelfth of that, rounded to a cent, for a yearly price.
+ * - Its MRR is billing's monthlyCents of the price, the interval and the
+ *   quantity: the price times the quantity for a monthly price, and a
+ *   twelfth of that, rounded to a cent, for a yearly price. Billing's
+ *   overview adds up the same function, so the two agree to the cent.
  * - It stops paying on the day of endedAt, the day billing says it stopped
  *   being a subscription. A subscription canceled at the end of its period
  *   keeps paying until then. With no endedAt, a subscription whose status
- *   is not active, trialing or past_due stopped on the day of canceledAt.
- *   Without a canceledAt that is the day of currentPeriodEnd, and without
+ *   is not active, trialing or pastDue (billing's isRunning) stopped on the
+ *   day of canceledAt. Without a canceledAt that is the day of
+ *   currentPeriodEndsAt, and without
  *   that the end of the period its last payment paid for.
  *
- * A past_due subscription still counts in MRR. failedPaymentsOf lists it as
+ * A pastDue subscription still counts in MRR. failedPaymentsOf lists it as
  * revenue at risk.
  */
 
@@ -63,12 +73,12 @@ interface Step {
 interface Timeline {
   id: string;
   customerId: string;
-  status: string;
+  status: SubscriptionStatus;
 
   /* The product and the price, as the month page writes a plan. */
   productName: string;
   amountCents: number;
-  interval: "month" | "year" | null;
+  interval: PriceInterval | null;
 
   /* The price per month at the quantity billing stores, or at quantity
      one when the row has none. */
@@ -141,10 +151,10 @@ export function lastDayOf(month: Month): Day {
 }
 
 /* The day a period that began on a day ends: one month or one year later. */
-function periodEnd(day: Day, interval: "month" | "year"): Day {
+function periodEnd(day: Day, interval: PriceInterval): Day {
   const at = new Date(`${day}T00:00:00Z`);
 
-  if (interval === "year") {
+  if (interval === PriceInterval.Year) {
     at.setUTCFullYear(at.getUTCFullYear() + 1);
   } else {
     at.setUTCMonth(at.getUTCMonth() + 1);
@@ -153,36 +163,19 @@ function periodEnd(day: Day, interval: "month" | "year"): Day {
   return dayOf(at);
 }
 
-function isLive(status: string): boolean {
-  return status === "active" || status === "trialing" || status === "past_due";
-}
-
-/* The price per month in whole cents: a yearly price counts as a twelfth. */
-function monthly(amountCents: number, interval: "month" | "year" | null): number {
-  if (interval === "year") {
-    return Math.round(amountCents / 12);
-  }
-
-  if (interval === "month") {
-    return amountCents;
-  }
-
-  return 0;
-}
-
 /* What a payment paid for the subscription itself. */
 function beforeTax(payment: MetricPayment): number {
   return payment.grossCents - payment.taxCents;
 }
 
 /* The day a subscription's trial ends: null for no trial, and undefined
-   when the row was given no trialEnd at all. */
+   when the row was given no trialEndsAt at all. */
 function trialEndOf(subscription: MetricSubscription): Day | null | undefined {
-  if (subscription.trialEnd === undefined) {
+  if (subscription.trialEndsAt === undefined) {
     return undefined;
   }
 
-  return subscription.trialEnd ? dayOf(subscription.trialEnd) : null;
+  return subscription.trialEndsAt ? dayOf(subscription.trialEndsAt) : null;
 }
 
 /**
@@ -199,7 +192,7 @@ export function historyOf(records: Records): History {
   const paid = new Map<string, MetricPayment[]>();
 
   for (const payment of records.payments) {
-    if (!payment.subscriptionId || payment.status === "refunded") {
+    if (!payment.subscriptionId || payment.state === PaymentState.Refunded) {
       continue;
     }
 
@@ -227,7 +220,7 @@ export function historyOf(records: Records): History {
     firstOn: null,
     firstPaidOn: new Map(),
     hasStartDates: false,
-    currency: "usd",
+    currency: "USD",
   };
 
   for (const subscription of records.subscriptions) {
@@ -261,7 +254,7 @@ export function historyOf(records: Records): History {
           quantity = Math.max(1, Math.round(beforeTax(payment) / subscription.amountCents));
         }
 
-        const cents = monthly(subscription.amountCents * quantity, subscription.interval);
+        const cents = monthlyCents(subscription.amountCents, subscription.interval, quantity);
         const last = steps[steps.length - 1];
 
         if (!last || last.cents !== cents) {
@@ -274,11 +267,11 @@ export function historyOf(records: Records): History {
 
     if (subscription.endedAt) {
       end = dayOf(subscription.endedAt);
-    } else if (!isLive(subscription.status)) {
+    } else if (!isRunning(subscription.status)) {
       if (subscription.canceledAt) {
         end = dayOf(subscription.canceledAt);
-      } else if (subscription.currentPeriodEnd) {
-        end = dayOf(subscription.currentPeriodEnd);
+      } else if (subscription.currentPeriodEndsAt) {
+        end = dayOf(subscription.currentPeriodEndsAt);
       } else if (payments.length > 0 && subscription.interval) {
         end = periodEnd(dayOf(payments[payments.length - 1].occurredAt), subscription.interval);
       }
@@ -295,14 +288,14 @@ export function historyOf(records: Records): History {
       productName: subscription.productName ?? "",
       amountCents: subscription.amountCents,
       interval: subscription.interval,
-      priceCents: monthly(subscription.amountCents * (stored ?? 1), subscription.interval),
+      priceCents: monthlyCents(subscription.amountCents, subscription.interval, stored ?? 1),
       steps,
       end,
       startedOn,
       trialEndsOn: trialEndOf(subscription),
       firstPaidOn,
       paidOn: payments.map((payment) => dayOf(payment.occurredAt)),
-      periodEndsOn: subscription.currentPeriodEnd ? dayOf(subscription.currentPeriodEnd) : null,
+      periodEndsOn: subscription.currentPeriodEndsAt ? dayOf(subscription.currentPeriodEndsAt) : null,
     };
 
     history.timelines.push(timeline);
@@ -668,13 +661,13 @@ function convertedBy(timeline: Timeline, asOf: Day): boolean {
     return true;
   }
 
-  return timeline.status === "active";
+  return timeline.status === SubscriptionStatus.Active;
 }
 
 /* The day a trial's outcome became known, or null when the subscription
    had no trial or its trial is not decided by a day: the day its trial
    ends, or the day the subscription ended when that came first. A row
-   that was given no trialEnd is decided on the day of its first payment,
+   that was given no trialEndsAt is decided on the day of its first payment,
    which is the day it converted, or on the day it ended without one. */
 function decidedOn(timeline: Timeline, asOf: Day): Day | null {
   if (!hadTrial(timeline)) {
@@ -701,17 +694,17 @@ function decidedOn(timeline: Timeline, asOf: Day): Day | null {
  * one rule for which month a trial counts in, and trialsOf, overviewOf and
  * monthDetailOf all use it: a trial counts in the month its trial ended.
  *
- * - A subscription had a trial when its trialEnd is set.
- * - A trial is decided on the day of its trialEnd, or on the day the
+ * - A subscription had a trial when its trialEndsAt is set.
+ * - A trial is decided on the day of its trialEndsAt, or on the day the
  *   subscription ended when that came first. A trial that is still running
  *   on asOf is decided in no month.
  * - It converted when it ended by asOf and either has a counted payment
- *   from the day of trialEnd to asOf, or has the status active. The status
+ *   from the day of trialEndsAt to asOf, or has the status active. The status
  *   is the one the subscription has now.
  * - conversionRate is converted divided by decided, and null when no trial
  *   was decided in the month.
  *
- * A subscription whose row was given no trialEnd field at all had a trial
+ * A subscription whose row was given no trialEndsAt field at all had a trial
  * when its startedAt day is before the day of its first counted payment or
  * it has never paid. It is decided on the day of that payment, which is the
  * day it converted, or on the day it ended without one.
@@ -757,7 +750,7 @@ export function trialsDecidedOf(history: History, month: Month, asOf: Day): Tria
  *   in neither number, so it does not count as a trial that failed to
  *   convert.
  * - active: the subscriptions whose status is trialing now, each with the
- *   day its trialEnd falls on, or its currentPeriodEnd with no trialEnd,
+ *   day its trialEndsAt falls on, or its currentPeriodEndsAt with no trialEndsAt,
  *   the soonest first.
  *
  * A subscription with no startedAt is in no month's started. started,
@@ -769,7 +762,7 @@ export function trialsOf(history: History, month: Month, asOf: Day): Trials {
   let started = 0;
 
   for (const timeline of history.timelines) {
-    if (timeline.status === "trialing") {
+    if (timeline.status === SubscriptionStatus.Trialing) {
       const person = history.people.get(timeline.customerId);
 
       active.push({
@@ -855,7 +848,7 @@ export function monthDetailOf(history: History, month: string, asOf: Day): Month
 }
 
 /**
- * Revenue at risk: the subscriptions whose status is past_due now, each
+ * Revenue at risk: the subscriptions whose status is pastDue now, each
  * with its MRR on asOf, and the sum. Billing keeps the status a
  * subscription has now, so this is right for today and not for a day in
  * the past.
@@ -864,7 +857,7 @@ export function failedPaymentsOf(history: History, asOf: Day): FailedPayments {
   const subscriptions: PastDue[] = [];
 
   for (const timeline of history.timelines) {
-    if (timeline.status !== "past_due") {
+    if (timeline.status !== SubscriptionStatus.PastDue) {
       continue;
     }
 

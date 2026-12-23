@@ -5,12 +5,12 @@ import { MovementKind, PlanHeld, Stat } from "./models";
 const whole = new Map<string, Intl.NumberFormat>();
 
 /** An amount of whole cents in whole units of its currency, such as "$12,400". */
-export function money(cents: number | null, currency: string = "usd"): string {
+export function money(cents: number | null, currency: string = "USD"): string {
   if (cents === null) {
     return "n/a";
   }
 
-  const code = (currency || "usd").toUpperCase();
+  const code = currency || "USD";
   let formatter = whole.get(code);
 
   if (!formatter) {
@@ -61,8 +61,8 @@ const cents = new Map<string, Intl.NumberFormat>();
  * The month page uses it when an amount of its equation is not a whole
  * unit, so the amounts a person reads add up as written.
  */
-export function moneyWithCents(amount: number, currency: string = "usd"): string {
-  const code = (currency || "usd").toUpperCase();
+export function moneyWithCents(amount: number, currency: string = "USD"): string {
+  const code = currency || "USD";
   let formatter = cents.get(code);
 
   if (!formatter) {
@@ -78,7 +78,7 @@ export function moneyWithCents(amount: number, currency: string = "usd"): string
  * "Team plan, $99 a month × 3" for a quantity above one. Several
  * subscriptions are joined with "and". Nothing held is "Not paying".
  */
-export function plansHeld(held: PlanHeld[], currency: string = "usd"): string {
+export function plansHeld(held: PlanHeld[], currency: string = "USD"): string {
   if (held.length === 0) {
     return "Not paying";
   }

@@ -1,5 +1,14 @@
 import { Request, Response, test, equal } from "@elements/app";
-import { recordPayment, upsertCustomer, upsertPrice, upsertProduct, upsertSubscription } from "@elements/billing";
+import {
+  PriceInterval,
+  SubscriptionStatus,
+  monthlyRecurringRevenue,
+  recordPayment,
+  upsertCustomer,
+  upsertPrice,
+  upsertProduct,
+  upsertSubscription,
+} from "@elements/billing";
 import { configure } from "./configure";
 import { SaasMetricsAction } from "./models";
 import loadMonth from "./pages/month";
@@ -15,13 +24,13 @@ const RES = {} as Response;
  * Writes one customer to billing with a $250 a month subscription that
  * paid on a day, through the functions billing exports.
  */
-async function paying(name: string, day: string, status: string = "active"): Promise<void> {
-  const product = upsertProduct({ name: "Team plan", kind: "recurring", vendor: "testpay", vendorId: "prod_team" });
+async function paying(name: string, day: string, status: SubscriptionStatus = SubscriptionStatus.Active): Promise<void> {
+  const product = upsertProduct({ name: "Team plan", vendor: "testpay", vendorId: "prod_team" });
 
   const price = upsertPrice({
     productId: product.id,
     amountCents: 25000,
-    interval: "month",
+    interval: PriceInterval.Month,
     vendor: "testpay",
     vendorId: "price_team",
   });
@@ -86,10 +95,39 @@ test("saas-metrics", () => {
     equal(asked, [SaasMetricsAction.Read]);
   });
 
+  test("mrr() and billing's monthlyRecurringRevenue() are the same number for paying subscriptions", async () => {
+    const product = upsertProduct({ name: "Team plan" });
+    const yearly = upsertPrice({ productId: product.id, amountCents: 10000, interval: PriceInterval.Year });
+    const now = new Date();
+
+    for (const quantity of [1, 2]) {
+      const customer = upsertCustomer({ name: `yearly ${quantity}` });
+
+      const subscription = await upsertSubscription({
+        customerId: customer.id,
+        priceId: yearly.id,
+        status: SubscriptionStatus.Active,
+        quantity,
+        startedAt: now,
+      });
+
+      await recordPayment({
+        vendor: "testpay",
+        vendorId: `pay_yearly_${quantity}`,
+        subscriptionId: subscription.id,
+        occurredAt: now,
+        grossCents: 10000 * quantity,
+      });
+    }
+
+    equal(monthlyRecurringRevenue().monthlyCents, 2500);
+    equal(mrr(), 2500);
+  });
+
   test("the functions read billing's records", async () => {
     // Two customers at $250 a month: one paid in 2025, one on 2026-03-10.
     await paying("first", "2025-11-03");
-    await paying("second", "2026-03-10", "past_due");
+    await paying("second", "2026-03-10", SubscriptionStatus.PastDue);
 
     equal(mrr("2026-02-28"), 25000);
     equal(mrr("2026-03-31"), 50000);
@@ -105,12 +143,12 @@ test("saas-metrics", () => {
 
     equal(numbers.mrr, { value: 50000, previous: 25000, change: 25000 });
     equal(numbers.revenueAtRisk.value, 25000);
-    equal(mrrCard("2026-03-31"), { currency: "usd", mrr: { value: 50000, previous: 25000, change: 25000 } });
+    equal(mrrCard("2026-03-31"), { currency: "USD", mrr: { value: 50000, previous: 25000, change: 25000 } });
   });
 
   test("the functions read the start, trial end, quantity and end billing stores", async () => {
-    const product = upsertProduct({ name: "Team plan", kind: "recurring" });
-    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: "month" });
+    const product = upsertProduct({ name: "Team plan" });
+    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: PriceInterval.Month });
     const customer = upsertCustomer({ name: "third", email: "third@example.test" });
 
     // A trial from Mar 1 to Mar 15 for two, paid on Mar 15, canceled on
@@ -118,9 +156,9 @@ test("saas-metrics", () => {
     const subscription = await upsertSubscription({
       customerId: customer.id,
       priceId: price.id,
-      status: "canceled",
+      status: SubscriptionStatus.Canceled,
       startedAt: new Date("2026-03-01T12:00:00Z"),
-      trialEnd: new Date("2026-03-15T12:00:00Z"),
+      trialEndsAt: new Date("2026-03-15T12:00:00Z"),
       quantity: 2,
       canceledAt: new Date("2026-04-02T12:00:00Z"),
       endedAt: new Date("2026-04-15T12:00:00Z"),
@@ -149,17 +187,17 @@ test("saas-metrics", () => {
   });
 
   test("the trial conversion card says in words that no trial has ended in the month", async () => {
-    const product = upsertProduct({ name: "Team plan", kind: "recurring" });
-    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: "month" });
+    const product = upsertProduct({ name: "Team plan" });
+    const price = upsertPrice({ productId: product.id, amountCents: 25000, interval: PriceInterval.Month });
     const customer = upsertCustomer({ name: "fourth", email: "fourth@example.test" });
     const now = new Date();
 
     await upsertSubscription({
       customerId: customer.id,
       priceId: price.id,
-      status: "trialing",
+      status: SubscriptionStatus.Trialing,
       startedAt: now,
-      trialEnd: new Date(now.getTime() + 14 * 86400000),
+      trialEndsAt: new Date(now.getTime() + 14 * 86400000),
     });
 
     configure({}, { authorize: () => {} });
@@ -179,7 +217,7 @@ test("saas-metrics", () => {
 
   test("the overview page renders the numbers of its load", async () => {
     await paying("first", "2025-11-03");
-    await paying("second", "2025-12-10", "past_due");
+    await paying("second", "2025-12-10", SubscriptionStatus.PastDue);
 
     configure({ path: "/numbers" }, { authorize: () => {} });
 
@@ -258,12 +296,12 @@ test("saas-metrics", () => {
     await paying("first", "2025-11-03");
     await paying("second", "2026-03-10");
 
-    const product = upsertProduct({ name: "Team plan", kind: "recurring", vendor: "testpay", vendorId: "prod_team" });
+    const product = upsertProduct({ name: "Team plan", vendor: "testpay", vendorId: "prod_team" });
 
     const price = upsertPrice({
       productId: product.id,
       amountCents: 25000,
-      interval: "month",
+      interval: PriceInterval.Month,
       vendor: "testpay",
       vendorId: "price_team",
     });
@@ -273,7 +311,7 @@ test("saas-metrics", () => {
     const subscription = await upsertSubscription({
       customerId: customer.id,
       priceId: price.id,
-      status: "active",
+      status: SubscriptionStatus.Active,
       startedAt: new Date("2026-03-15T12:00:00Z"),
       quantity: 2,
     });
@@ -304,7 +342,7 @@ test("saas-metrics", () => {
     const third = m.customers.find((each) => each.customerName === "third")!;
 
     equal(third.kind, "new");
-    equal(third.after, [{ productName: "Team plan", amountCents: 25000, interval: "month", quantity: 2 }]);
+    equal(third.after, [{ productName: "Team plan", amountCents: 25000, interval: PriceInterval.Month, quantity: 2 }]);
 
     const page = new MonthPage({ data }).toHtml();
 

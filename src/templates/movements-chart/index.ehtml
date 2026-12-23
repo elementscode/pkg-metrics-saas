@@ -38,7 +38,7 @@ function bars(months: MrrMovements[]): Bar[] {
 function compact(currency: string): Intl.NumberFormat {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: (currency || "usd").toUpperCase(),
+    currency: currency || "USD",
     notation: "compact",
   });
 }
@@ -46,7 +46,7 @@ function compact(currency: string): Intl.NumberFormat {
 function whole(currency: string): Intl.NumberFormat {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: (currency || "usd").toUpperCase(),
+    currency: currency || "USD",
     maximumFractionDigits: 0,
   });
 }
@@ -62,7 +62,7 @@ function whole(currency: string): Intl.NumberFormat {
 <MovementsChart (
   months: MrrMovements[],
   onMonth: (month: string) => unknown = () => {},
-  currency: string = "usd",
+  currency: string = "USD",
 )>
   <BarChart
     class="saas-metrics-movements-chart"

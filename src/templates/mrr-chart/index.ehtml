@@ -20,7 +20,7 @@ function points(months: MrrMovements[]): Point[] {
 function compact(currency: string): Intl.NumberFormat {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: (currency || "usd").toUpperCase(),
+    currency: currency || "USD",
     notation: "compact",
   });
 }
@@ -28,7 +28,7 @@ function compact(currency: string): Intl.NumberFormat {
 function whole(currency: string): Intl.NumberFormat {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: (currency || "usd").toUpperCase(),
+    currency: currency || "USD",
     maximumFractionDigits: 0,
   });
 }
@@ -42,7 +42,7 @@ function whole(currency: string): Intl.NumberFormat {
 <MrrChart (
   months: MrrMovements[],
   onMonth: (month: string) => unknown = () => {},
-  currency: string = "usd",
+  currency: string = "USD",
 )>
   <AreaChart
     class="saas-metrics-mrr-chart"

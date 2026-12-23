@@ -1,3 +1,5 @@
+import { PaymentState, PriceInterval, SubscriptionStatus } from "@elements/billing/models";
+
 /** What a person can do in the metrics. The app's authorize hook is given one. */
 export enum SaasMetricsAction {
   /** Open the metrics page and read every number on it. */
@@ -18,13 +20,14 @@ export type Month = string;
  * listSubscriptions() fits. amountCents and interval are those of the
  * subscription's price.
  *
- * startedAt, trialEnd, quantity and endedAt are the four fields billing
- * stores since its second migration. Each one is used when it is set, and
- * the metric falls back to what the payments say when it is not:
+ * status is billing's SubscriptionStatus and interval is billing's
+ * PriceInterval. A row of billing always has startedAt, trialEndsAt,
+ * quantity and endedAt. A row written by hand can leave them out, and the
+ * metric then falls back to what the payments say:
  *
  * - startedAt is when the subscription began, its trial included. A row
  *   with none is in no month's trial numbers.
- * - trialEnd is when the trial ends or ended. Null says the subscription
+ * - trialEndsAt is when the trial ends or ended. Null says the subscription
  *   has no trial. Left out, a trial is told from the first payment.
  * - quantity is how many of the price the subscription is for now. Null or
  *   left out, the quantity is told from each payment's amount.
@@ -34,10 +37,10 @@ export type Month = string;
 export interface MetricSubscription {
   id: string;
   customerId: string;
-  status: string;
+  status: SubscriptionStatus;
   amountCents: number;
-  interval: "month" | "year" | null;
-  currentPeriodEnd: Date | null;
+  interval: PriceInterval | null;
+  currentPeriodEndsAt: Date | null;
   canceledAt: Date | null;
   currency?: string;
   customerName?: string;
@@ -46,7 +49,7 @@ export interface MetricSubscription {
   /** The name of the price's product, which the month page writes as the plan. */
   productName?: string;
   startedAt?: Date | null;
-  trialEnd?: Date | null;
+  trialEndsAt?: Date | null;
   quantity?: number | null;
   endedAt?: Date | null;
 }
@@ -58,7 +61,7 @@ export interface MetricPayment {
   occurredAt: Date;
   grossCents: number;
   taxCents: number;
-  status: string;
+  state: PaymentState;
 }
 
 /** The fields of a billing refund the metrics read. */
@@ -86,7 +89,7 @@ export interface PlanHeld {
 
   /** The price for one, per interval. */
   amountCents: number;
-  interval: "month" | "year";
+  interval: PriceInterval;
   quantity: number;
 }
 
@@ -144,8 +147,8 @@ export interface MrrMovements {
 }
 
 /**
- * A trial that is running, with the day it ends: the day of trialEnd, or of
- * currentPeriodEnd when the subscription has no trialEnd. endsOn is null
+ * A trial that is running, with the day it ends: the day of trialEndsAt, or of
+ * currentPeriodEndsAt when the subscription has no trialEndsAt. endsOn is null
  * when billing has neither.
  */
 export interface ActiveTrial {

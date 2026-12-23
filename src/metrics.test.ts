@@ -17,6 +17,7 @@ import {
   trialsOf,
 } from "./metrics";
 import { MetricPayment, MetricRefund, MetricSubscription, Records } from "./models";
+import { PaymentState, PriceInterval, SubscriptionStatus, recurringCents } from "@elements/billing/models";
 
 /*
  * The records every test below reads, written by hand. Two prices: $100 a
@@ -56,12 +57,12 @@ function subscription(
   return {
     id,
     customerId: customer,
-    status: "active",
+    status: SubscriptionStatus.Active,
     amountCents: 10000,
-    interval: "month",
-    currentPeriodEnd: null,
+    interval: PriceInterval.Month,
+    currentPeriodEndsAt: null,
     canceledAt: null,
-    currency: "usd",
+    currency: "USD",
     productName: "Team",
     customerName: `Customer ${customer}`,
     customerEmail: `${customer.toLowerCase()}@example.test`,
@@ -80,7 +81,7 @@ function payment(subscriptionId: string, day: string, grossCents: number = 10000
     occurredAt: at(day),
     grossCents,
     taxCents,
-    status: "succeeded",
+    state: PaymentState.Succeeded,
   };
 }
 
@@ -88,15 +89,15 @@ const refundedPayment = payment("i", "2026-03-03");
 
 const SUBSCRIPTIONS: MetricSubscription[] = [
   subscription("a", "A", { startedAt: at("2026-01-05") }),
-  subscription("b", "B", { status: "canceled", canceledAt: at("2026-03-10"), startedAt: at("2026-01-10") }),
+  subscription("b", "B", { status: SubscriptionStatus.Canceled, canceledAt: at("2026-03-10"), startedAt: at("2026-01-10") }),
   subscription("b2", "B", { startedAt: at("2026-05-12") }),
-  subscription("c", "C", { amountCents: 60000, interval: "year", startedAt: at("2026-02-20") }),
+  subscription("c", "C", { amountCents: 60000, interval: PriceInterval.Year, startedAt: at("2026-02-20") }),
   subscription("d", "D", { startedAt: at("2026-01-15") }),
   subscription("e", "E", { startedAt: at("2026-04-01") }),
-  subscription("f", "F", { status: "canceled", canceledAt: at("2026-04-17"), startedAt: at("2026-04-03") }),
-  subscription("g", "G", { status: "trialing", currentPeriodEnd: at("2026-06-03"), startedAt: at("2026-05-20") }),
-  subscription("h", "H", { status: "past_due", startedAt: at("2026-02-01") }),
-  subscription("i", "I", { status: "canceled", canceledAt: at("2026-03-04"), startedAt: at("2026-03-03") }),
+  subscription("f", "F", { status: SubscriptionStatus.Canceled, canceledAt: at("2026-04-17"), startedAt: at("2026-04-03") }),
+  subscription("g", "G", { status: SubscriptionStatus.Trialing, currentPeriodEndsAt: at("2026-06-03"), startedAt: at("2026-05-20") }),
+  subscription("h", "H", { status: SubscriptionStatus.PastDue, startedAt: at("2026-02-01") }),
+  subscription("i", "I", { status: SubscriptionStatus.Canceled, canceledAt: at("2026-03-04"), startedAt: at("2026-03-03") }),
 ];
 
 const PAYMENTS: MetricPayment[] = [
@@ -153,7 +154,7 @@ test("mrr is price times quantity for each paying subscription at the end of the
 test("a yearly price counts as a twelfth, rounded to a cent", () => {
   // $1,000 a year is 100000 / 12 = 8333.33, so 8333. At quantity 2 it is
   // 200000 / 12 = 16666.67, so 16667.
-  const yearly = subscription("y", "Y", { amountCents: 100000, interval: "year" });
+  const yearly = subscription("y", "Y", { amountCents: 100000, interval: PriceInterval.Year });
   const one = historyOf({ subscriptions: [yearly], payments: [payment("y", "2026-01-01", 100000)], refunds: [] });
   const two = historyOf({ subscriptions: [yearly], payments: [payment("y", "2026-01-01", 200000)], refunds: [] });
 
@@ -355,14 +356,14 @@ test("without a start date the trial counts are null and the running trials are 
   equal(april.active.map((each) => each.customerId), ["G"]);
 });
 
-test("trials are counted from the stored startedAt and trialEnd", () => {
+test("trials are counted from the stored startedAt and trialEndsAt", () => {
   /*
-   * Seven subscriptions that began in April, each with a trialEnd field.
+   * Seven subscriptions that began in April, each with a trialEndsAt field.
    *
    * T1  trial to Apr 15, pays Apr 15: converted.
    * T2  trial to Apr 16, canceled, never paid: not converted.
    * T3  trial to Apr 17, active, no payment yet: converted by its status.
-   * T4  no trial (trialEnd null), first pays Apr 10: not a trial, though
+   * T4  no trial (trialEndsAt null), first pays Apr 10: not a trial, though
    *     it paid after it started.
    * T5  trial to Apr 19, its only payment refunded in full, canceled: not
    *     converted.
@@ -374,27 +375,27 @@ test("trials are counted from the stored startedAt and trialEnd", () => {
 
   const stored = historyOf({
     subscriptions: [
-      subscription("t1", "T1", { startedAt: at("2026-04-01"), trialEnd: at("2026-04-15") }),
+      subscription("t1", "T1", { startedAt: at("2026-04-01"), trialEndsAt: at("2026-04-15") }),
       subscription("t2", "T2", {
-        status: "canceled",
+        status: SubscriptionStatus.Canceled,
         canceledAt: at("2026-04-10"),
         startedAt: at("2026-04-02"),
-        trialEnd: at("2026-04-16"),
+        trialEndsAt: at("2026-04-16"),
       }),
-      subscription("t3", "T3", { startedAt: at("2026-04-03"), trialEnd: at("2026-04-17") }),
-      subscription("t4", "T4", { startedAt: at("2026-04-04"), trialEnd: null }),
+      subscription("t3", "T3", { startedAt: at("2026-04-03"), trialEndsAt: at("2026-04-17") }),
+      subscription("t4", "T4", { startedAt: at("2026-04-04"), trialEndsAt: null }),
       subscription("t5", "T5", {
-        status: "canceled",
+        status: SubscriptionStatus.Canceled,
         canceledAt: at("2026-04-21"),
         startedAt: at("2026-04-05"),
-        trialEnd: at("2026-04-19"),
+        trialEndsAt: at("2026-04-19"),
       }),
-      subscription("t6", "T6", { status: "past_due", startedAt: at("2026-04-06"), trialEnd: at("2026-04-20") }),
+      subscription("t6", "T6", { status: SubscriptionStatus.PastDue, startedAt: at("2026-04-06"), trialEndsAt: at("2026-04-20") }),
       subscription("t7", "T7", {
-        status: "trialing",
+        status: SubscriptionStatus.Trialing,
         startedAt: at("2026-04-07"),
-        trialEnd: at("2026-07-01"),
-        currentPeriodEnd: at("2026-07-02"),
+        trialEndsAt: at("2026-07-01"),
+        currentPeriodEndsAt: at("2026-07-02"),
         quantity: 2,
       }),
     ],
@@ -422,7 +423,7 @@ test("trials are counted from the stored startedAt and trialEnd", () => {
   equal(trialsOf(stored, "2026-04", "2026-04-16").decided, 2);
   equal(trialsOf(stored, "2026-04", "2026-04-16").conversionRate, 0.5);
 
-  // On Apr 12 T2 is decided because it was canceled, before its trialEnd.
+  // On Apr 12 T2 is decided because it was canceled, before its trialEndsAt.
   equal(trialsOf(stored, "2026-04", "2026-04-12").decided, 1);
   equal(trialsOf(stored, "2026-04", "2026-04-12").conversionRate, 0);
 
@@ -432,7 +433,7 @@ test("trials are counted from the stored startedAt and trialEnd", () => {
   equal(trialsOf(stored, "2026-04", "2026-04-05").converted, 0);
   equal(trialsOf(stored, "2026-04", "2026-04-05").conversionRate, null);
 
-  // The running trial ends on the day of its trialEnd and would add two
+  // The running trial ends on the day of its trialEndsAt and would add two
   // times the price.
   equal(april.active.map((each) => [each.customerId, each.endsOn, each.monthlyCents]), [["T7", "2026-07-01", 20000]]);
 });
@@ -449,7 +450,7 @@ test("a running trial is left out of the conversion rate: 4 converted of 7 decid
    * One trial started in May, to May 15, paid on May 15: May is 1 of 1.
    */
   const subscriptions: MetricSubscription[] = [
-    subscription("m1", "M1", { startedAt: at("2026-05-01"), trialEnd: at("2026-05-15") }),
+    subscription("m1", "M1", { startedAt: at("2026-05-01"), trialEndsAt: at("2026-05-15") }),
   ];
 
   const payments: MetricPayment[] = [payment("m1", "2026-05-15"), payment("m1", "2026-06-15")];
@@ -459,20 +460,20 @@ test("a running trial is left out of the conversion rate: 4 converted of 7 decid
     const started = at(index < 10 ? `2026-06-0${index}` : "2026-06-10");
 
     if (index <= 4) {
-      subscriptions.push(subscription(id, id.toUpperCase(), { startedAt: started, trialEnd: at("2026-06-15") }));
+      subscriptions.push(subscription(id, id.toUpperCase(), { startedAt: started, trialEndsAt: at("2026-06-15") }));
       payments.push(payment(id, "2026-06-15"));
     } else if (index <= 7) {
       subscriptions.push(subscription(id, id.toUpperCase(), {
-        status: "canceled",
+        status: SubscriptionStatus.Canceled,
         canceledAt: at("2026-06-16"),
         startedAt: started,
-        trialEnd: at("2026-06-16"),
+        trialEndsAt: at("2026-06-16"),
       }));
     } else {
       subscriptions.push(subscription(id, id.toUpperCase(), {
-        status: "trialing",
+        status: SubscriptionStatus.Trialing,
         startedAt: started,
-        trialEnd: at("2026-07-05"),
+        trialEndsAt: at("2026-07-05"),
       }));
     }
   }
@@ -520,21 +521,21 @@ test("a trial counts in the month its trial ended, on the overview and on the mo
    */
   const ends = historyOf({
     subscriptions: [
-      subscription("s1", "S1", { startedAt: at("2026-05-20"), trialEnd: at("2026-06-03") }),
+      subscription("s1", "S1", { startedAt: at("2026-05-20"), trialEndsAt: at("2026-06-03") }),
       subscription("s2", "S2", {
-        status: "canceled",
+        status: SubscriptionStatus.Canceled,
         canceledAt: at("2026-06-08"),
         startedAt: at("2026-05-25"),
-        trialEnd: at("2026-06-08"),
+        trialEndsAt: at("2026-06-08"),
       }),
-      subscription("s3", "S3", { startedAt: at("2026-05-02"), trialEnd: at("2026-05-16") }),
-      subscription("s4", "S4", { startedAt: at("2026-06-10"), trialEnd: at("2026-06-24") }),
-      subscription("s5", "S5", { status: "trialing", startedAt: at("2026-06-20"), trialEnd: at("2026-07-04") }),
+      subscription("s3", "S3", { startedAt: at("2026-05-02"), trialEndsAt: at("2026-05-16") }),
+      subscription("s4", "S4", { startedAt: at("2026-06-10"), trialEndsAt: at("2026-06-24") }),
+      subscription("s5", "S5", { status: SubscriptionStatus.Trialing, startedAt: at("2026-06-20"), trialEndsAt: at("2026-07-04") }),
       subscription("s6", "S6", {
-        status: "canceled",
+        status: SubscriptionStatus.Canceled,
         canceledAt: at("2026-05-30"),
         startedAt: at("2026-05-28"),
-        trialEnd: at("2026-06-11"),
+        trialEndsAt: at("2026-06-11"),
       }),
     ],
     payments: [payment("s1", "2026-06-03"), payment("s3", "2026-05-16"), payment("s4", "2026-06-24")],
@@ -629,10 +630,10 @@ test("a stored quantity of 2 is expansion in the month the payments changed", ()
 test("a subscription canceled at the end of its period churns in the month of endedAt", () => {
   // S pays Oct 15 and Nov 15, asks to cancel on Nov 20, and ends Dec 15.
   const payments = [payment("s", "2026-10-15"), payment("s", "2026-11-15")];
-  const asked = { canceledAt: at("2026-11-20"), currentPeriodEnd: at("2026-12-15") };
+  const asked = { canceledAt: at("2026-11-20"), currentPeriodEndsAt: at("2026-12-15") };
 
   const ended = historyOf({
-    subscriptions: [subscription("s", "S", { ...asked, status: "canceled", endedAt: at("2026-12-15") })],
+    subscriptions: [subscription("s", "S", { ...asked, status: SubscriptionStatus.Canceled, endedAt: at("2026-12-15") })],
     payments,
     refunds: [],
   });
@@ -652,7 +653,7 @@ test("a subscription canceled at the end of its period churns in the month of en
 
   // A row with no endedAt churns on the day of canceledAt, as before.
   const old = historyOf({
-    subscriptions: [subscription("s", "S", { ...asked, status: "canceled", endedAt: null })],
+    subscriptions: [subscription("s", "S", { ...asked, status: SubscriptionStatus.Canceled, endedAt: null })],
     payments,
     refunds: [],
   });
@@ -673,7 +674,7 @@ test("overview has each headline number and the same number for the month before
   const overview = overviewOf(history, "2026-06-30");
 
   equal(overview.month, "2026-06");
-  equal(overview.currency, "usd");
+  equal(overview.currency, "USD");
   equal(overview.mrr, { value: 75000, previous: 65000, change: 10000 });
   equal(overview.arr, { value: 900000, previous: 780000, change: 120000 });
   equal(overview.payingCustomers, { value: 6, previous: 6, change: 0 });
@@ -717,7 +718,7 @@ test("a month's detail holds the equation and puts each customer in the table of
   equal(march.startDay, "2026-02-28");
   equal(march.endDay, "2026-03-31");
   equal(march.current, false);
-  equal(march.currency, "usd");
+  equal(march.currency, "USD");
 
   // 1 of the 5 customers paying on Feb 28 canceled. 30000 of 65000 was
   // lost, and the 5 pay 45000 at the end.
@@ -739,7 +740,7 @@ test("a month's detail holds the equation and puts each customer in the table of
 test("a customer's movement says the plan and quantity before and after", () => {
   const march = mrrMovementsOf(history, "2026-03");
   const one = (customer: string) => march.customers.find((each) => each.customerId === customer)!;
-  const team = (quantity: number) => ({ productName: "Team", amountCents: 10000, interval: "month", quantity });
+  const team = (quantity: number) => ({ productName: "Team", amountCents: 10000, interval: PriceInterval.Month, quantity });
 
   equal(one("A").before, [team(1)]);
   equal(one("A").after, [team(2)]);
@@ -752,7 +753,7 @@ test("a customer's movement says the plan and quantity before and after", () => 
   const c = mrrMovementsOf(history, "2026-02").customers.find((each) => each.customerId === "C")!;
 
   equal(c.before, []);
-  equal(c.after, [{ productName: "Team", amountCents: 60000, interval: "year", quantity: 1 }]);
+  equal(c.after, [{ productName: "Team", amountCents: 60000, interval: PriceInterval.Year, quantity: 1 }]);
 });
 
 test("a month's detail names the months before and after it", () => {
@@ -814,15 +815,15 @@ test("trials are counted in the month their outcome became known", () => {
   equal(trialsDecidedOf(history, "2026-05", "2026-06-20").decided, 0);
   equal(trialsDecidedOf(history, "2026-05", "2026-06-20").conversionRate, null);
 
-  // A trial with a trialEnd is decided on that day, and on the day the
+  // A trial with a trialEndsAt is decided on that day, and on the day the
   // subscription ended when that came first.
   const dated = historyOf({
     subscriptions: [
-      subscription("t1", "T1", { startedAt: at("2026-03-20"), trialEnd: at("2026-04-03") }),
+      subscription("t1", "T1", { startedAt: at("2026-03-20"), trialEndsAt: at("2026-04-03") }),
       subscription("t2", "T2", {
-        status: "canceled",
+        status: SubscriptionStatus.Canceled,
         startedAt: at("2026-03-25"),
-        trialEnd: at("2026-04-08"),
+        trialEndsAt: at("2026-04-08"),
         endedAt: at("2026-03-30"),
       }),
     ],
@@ -835,4 +836,34 @@ test("trials are counted in the month their outcome became known", () => {
 
   // Read on Apr 1, t1's trial has not ended yet.
   equal(trialsDecidedOf(dated, "2026-04", "2026-04-01").decided, 0);
+});
+
+test("MRR of a paying subscription is billing's recurringCents, to the cent", () => {
+  // $100 a year for two is 20000 / 12 = 1666.67, which both write as 1667.
+  // $100 a year for one is 833. Rounded apart and added, they are 2500.
+  const two = subscription("y2", "Y2", { amountCents: 10000, interval: PriceInterval.Year, quantity: 2 });
+  const one = subscription("y1", "Y1", { amountCents: 10000, interval: PriceInterval.Year, quantity: 1 });
+  const monthly = subscription("m3", "M3", { quantity: 3 });
+
+  const history = historyOf({
+    subscriptions: [two, one, monthly],
+    payments: [
+      payment("y2", "2026-02-01", 20000),
+      payment("y1", "2026-02-01", 10000),
+      payment("m3", "2026-02-01", 30000),
+    ],
+    refunds: [],
+  });
+
+  const terms = (each: MetricSubscription) => ({
+    status: each.status,
+    amountCents: each.amountCents,
+    interval: each.interval,
+    quantity: each.quantity ?? 1,
+  });
+
+  equal(recurringCents(terms(two)), 1667);
+  equal(recurringCents(terms(one)), 833);
+  equal(recurringCents(terms(monthly)), 30000);
+  equal(mrrOf(history, "2026-02-28"), recurringCents(terms(two)) + recurringCents(terms(one)) + recurringCents(terms(monthly)));
 });
