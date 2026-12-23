@@ -9,7 +9,9 @@ click on a month of a chart opens the month page, which shows what moved MRR
 in that month, customer by customer.
 
 The package reads billing through the functions billing exports
-(`listSubscriptions`, `listPayments`, `listRefunds`). The package has no
+(`listSubscriptions`, `listPayments`, `monthlyRecurringRevenue` for the
+currency, and `recurringCents` for what a subscription adds to MRR). The
+package has no
 tables and writes no rows. Money is an integer number of cents. A day is a
 UTC day written `"2026-12-22"`, and a number "on" a day is the number at the
 end of that day. A month is a calendar month written `"2026-12"`. A rate is a
@@ -93,37 +95,57 @@ through unchanged.
 The functions in the next two sections do not call `authorize`. They take
 plain arguments and return numbers, and the app decides who calls them.
 
-## How MRR is computed for a past day
+## How MRR is computed
 
-Billing stores the state a subscription has now and every payment the
-subscription made. The package uses a field billing stores when the field is
-set, and computes the MRR of a past day from the payments:
+Recurring revenue has one definition, `recurringCents(subscription, at)` of
+`@elements/billing`: the price per month times the quantity while the status
+is `active` or `pastDue` and `endedAt` has not passed, and 0 otherwise. A
+yearly price counts as the price times the quantity divided by 12, rounded to
+a cent.
+
+**Today.** `loadHistory()` passes the moment it read billing as `readAt`. For
+the day of `readAt`, the MRR of a subscription is `recurringCents` of the row
+billing stores, so `mrrOf(loadHistory(), today())` equals billing's
+`monthlyRecurringRevenue().monthlyCents` to the cent. A subscription that is
+`active` with no payment recorded counts. A subscription that is `unpaid`,
+`paused`, `incomplete`, `trialing` or `canceled` counts nothing, whatever its
+payments say.
+
+**A day before today.** Billing stores the price, quantity and status a
+subscription has now and every payment the subscription made. Billing does not
+store an earlier price, quantity or status, so the package computes the MRR of
+a past day from the payments:
 
 - A payment counts when the payment has a `subscriptionId`, `grossCents` is
-  more than `taxCents`, and the refunds of the payment add up to less than
-  `grossCents`.
+  more than `taxCents`, and the payment's `state` is not `refunded`.
 - A subscription starts to count on the day of its first counted payment. A
-  trial that has not paid counts nothing.
-- The quantity is billing's `quantity`. Billing stores the quantity a
-  subscription has now and not the day the quantity changed, so the stored
-  quantity counts from the first payment of the latest run of payments with
-  the same `grossCents - taxCents`. A payment before that run has its own
-  quantity: `(grossCents - taxCents) / price`, rounded, and at least 1.
-- The MRR of a subscription is the result of `monthlyCents(amountCents,
-  interval, quantity)` from `@elements/billing`: the price times the quantity
-  for a monthly price, and that amount divided by 12 and rounded to a cent
-  for a yearly price. Billing's `monthlyRecurringRevenue()` adds up the same
-  function, so billing's overview page and the metrics page show the same
-  MRR for the same paying subscriptions.
+  subscription that is `active` or `pastDue` with no counted payment starts to
+  count on the day of `trialEndsAt`, or the day of `startedAt` with no trial.
+  A trial that has not paid counts nothing.
+- The price and quantity billing stores count from the first payment of the
+  latest run of payments with the same `grossCents - taxCents`. From that
+  payment on, the MRR is `monthlyCents(amountCents, interval, quantity)`, the
+  amount `recurringCents` returns.
+- A payment before that run paid another amount, so the price, the quantity or
+  a discount was different then. From that payment on, the MRR is the amount
+  the payment paid: `grossCents - taxCents` for a monthly price, and that
+  amount divided by 12 and rounded to a cent for a yearly price. The package
+  does not divide a payment by today's price to work out a quantity. A change
+  of price is an expansion or a contraction in the month of the first payment
+  at the new amount, and the months before the change keep their numbers.
 - A subscription stops counting on the day of `endedAt`. A subscription
   canceled at the end of its paid period has `canceledAt` on the day of the
   request and `endedAt` later, and counts until `endedAt`.
 - With no `endedAt`, a subscription whose status is not `active`, `trialing`
   or `pastDue` (billing's `isRunning(status)` is false) stops counting on the
-  day of `canceledAt`. With no
-  `canceledAt` the day is that of `currentPeriodEndsAt`, and with neither, the
-  end of the period the last payment paid for.
+  day of `canceledAt`. With no `canceledAt` the day is the earlier of
+  `currentPeriodEndsAt` and the end of the period the last payment paid for.
+  That period ends on the same day of the next month or year, or on the last
+  day of that month when the month is shorter: a period paid for on January 31
+  ends on February 28.
 - A `pastDue` subscription counts in MRR and is listed as revenue at risk.
+- A subscription whose price is in another currency than billing's `currency`
+  option adds nothing to MRR, so no sum mixes two currencies.
 
 ## Functions that read billing
 
@@ -144,15 +166,19 @@ today's.
 | `failedPayments(asOf?: Day): FailedPayments` | The subscriptions whose status is `pastDue` now, each with its MRR, and `atRiskCents`, the sum. |
 | `overview(asOf?: Day): Overview` | One `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. `trialConversionRate` follows the rule of `trials` for both months: the trials whose trial ended in the month, up to `asOf`. The month page counts the same trials. Its `value` is null while no trial has ended in the month of `asOf`, and the page then writes "No rate yet" with "No trial has ended this month" under it. |
 | `mrrCard(asOf?: Day): MrrCardData` | The `data` attribute of `<MrrCard>`. |
-| `loadHistory(): History` | Billing's records, read once, to pass to the functions of the next section. |
+| `loadHistory(): History` | Billing's subscriptions and payments, read once, with billing's currency and the moment of the read, to pass to the functions of the next section. A page or a function that needs several numbers calls it once and passes the result on. |
 | `today(): Day` | Today as a UTC day. |
 
 ## Functions over plain arrays
 
 Each function above reads billing and calls one of these. They read no
 database and no clock, so a test passes arrays written in the test file.
-`historyOf` takes `{ subscriptions, payments, refunds }`, and rows of billing's
-`listSubscriptions()`, `listPayments()` and `listRefunds()` fit.
+`historyOf` takes `{ subscriptions, payments, currency?, readAt? }`, and rows
+of billing's `listSubscriptions()` and `listPayments()` fit. `currency` is the
+currency of every amount, `"USD"` when left out. `readAt` is the moment the
+rows were read from billing: from the day of `readAt` on, MRR is billing's
+`recurringCents` of each row. With no `readAt`, every day is computed from the
+payments.
 
 ```ts
 historyOf(records: Records): History;
@@ -197,8 +223,13 @@ on the last day of the month before and at the end of the month. Each is a
 list of `PlanHeld` (`{ productName, amountCents, interval, quantity }`), one
 for each subscription that was paying, and is empty when the customer paid
 nothing. `productName` comes from the `productName` of the subscription row.
+For a day when the subscription's payments paid another amount than they pay
+now, billing does not store the plan the customer had, so `productName` is
+`""`, `amountCents` is the amount a payment paid before tax and `quantity` is
+1. The month page writes that entry as the amount alone, such as "$100 a
+month".
 
-The types `Records`, `MetricSubscription`, `MetricPayment`, `MetricRefund`,
+The types `Records`, `MetricSubscription`, `MetricPayment`,
 `MrrMovements`, `CustomerMovement`, `PlanHeld`, `Trials`, `TrialsDecided`,
 `ActiveTrial`, `FailedPayments`, `PastDue`, `Stat`, `Overview`,
 `MrrCardData` and `MonthDetail` are exported from `@elements/saas-metrics`
@@ -312,19 +343,23 @@ enum. The package has no table and no enum of its own.
 |---|---|---|
 | `startedAt` | The month a trial started in, for `started`. | The subscription is in no month's `started`. When no subscription has a `startedAt`, the four trial numbers are null and the page writes "Needs a start date from billing" on the trial conversion card. |
 | `trialEndsAt` | The subscription had a trial, and the trial converted as `trials` says above. | Null: the subscription had no trial. Left out of a `MetricSubscription`: the subscription had a trial when its `startedAt` day is before the day of its first counted payment or it never paid, converted when it has a counted payment, and is decided when it converted or ended. A row from billing always has the field. |
-| `quantity` | The quantity from the latest run of payments with the same amount on. | Each payment's quantity is its amount before tax divided by the price, rounded. A row from billing always has a quantity, 1 by default. |
-| `endedAt` | The day the subscription churned. | The day of `canceledAt`, as "How MRR is computed for a past day" says. A subscription canceled at the end of its period is then counted as churned on the day of the request. |
+| `quantity` | The quantity today, and from the first payment of the latest run of payments with the same amount. | The quantity is 1. A row from billing always has a quantity, 1 by default. |
+| `endedAt` | The day the subscription churned. | The day of `canceledAt`, as "How MRR is computed" says. A subscription canceled at the end of its period is then counted as churned on the day of the request. |
 
 Billing does not store these, so the package cannot compute them:
 
-- **The day a quantity changed.** The package reads the day from the
-  payments. A quantity changed after the last payment counts from that
-  payment's day.
-- **The earlier prices and statuses of a subscription.** Each past month is
-  computed with the price the subscription has now. A trial with no payment
-  after `trialEndsAt` is converted when its status is `active` now. Revenue at
-  risk is known for today only, so `overview().revenueAtRisk.previous` is
-  null.
+- **The day a price or a quantity changed.** The package reads the day from
+  the payments: the day of the first payment at the new amount. Between a
+  change and that payment, the days since the last payment are computed with
+  the price and quantity the subscription has now.
+- **The earlier price, quantity and product of a subscription.** A past day
+  before the latest run of equal payments is the amount paid then. The package
+  cannot tell a change of price from a change of quantity or a discount, and
+  it reads every payment of a subscription with the interval the price has
+  now.
+- **The earlier statuses of a subscription.** A trial with no payment after
+  `trialEndsAt` is converted when its status is `active` now. Revenue at risk
+  is known for today only, so `overview().revenueAtRisk.previous` is null.
 
 ## Tests
 

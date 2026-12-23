@@ -30,7 +30,9 @@ export type Month = string;
  * - trialEndsAt is when the trial ends or ended. Null says the subscription
  *   has no trial. Left out, a trial is told from the first payment.
  * - quantity is how many of the price the subscription is for now. Null or
- *   left out, the quantity is told from each payment's amount.
+ *   left out, it is 1.
+ * - currency is the currency of the price. A subscription in another
+ *   currency than Records.currency adds nothing to MRR.
  * - endedAt is when the subscription stopped. Null or left out, a
  *   subscription that is no longer paid stopped on the day of canceledAt.
  */
@@ -54,7 +56,11 @@ export interface MetricSubscription {
   endedAt?: Date | null;
 }
 
-/** The fields of a billing payment the metrics read. */
+/**
+ * The fields of a billing payment the metrics read. A row of billing's
+ * listPayments() fits. state says whether the payment was refunded: a
+ * payment whose state is refunded is not counted.
+ */
 export interface MetricPayment {
   id: string;
   subscriptionId: string | null;
@@ -64,17 +70,25 @@ export interface MetricPayment {
   state: PaymentState;
 }
 
-/** The fields of a billing refund the metrics read. */
-export interface MetricRefund {
-  paymentId: string;
-  amountCents: number;
-}
-
 /** Everything the metrics are computed from. */
 export interface Records {
   subscriptions: MetricSubscription[];
   payments: MetricPayment[];
-  refunds: MetricRefund[];
+
+  /**
+   * The currency every amount is in: billing's currency option. A
+   * subscription whose price is in another currency adds nothing to MRR.
+   * Left out, it is "USD".
+   */
+  currency?: string;
+
+  /**
+   * When the subscriptions were read from billing. From the day of this
+   * moment on, a subscription's MRR is billing's recurringCents of the row,
+   * so MRR on that day is the number billing shows. Left out, every day is
+   * told from the payments.
+   */
+  readAt?: Date;
 }
 
 /** How a customer's MRR changed in a month. */
@@ -82,7 +96,10 @@ export type MovementKind = "new" | "expansion" | "contraction" | "churned" | "re
 
 /**
  * One subscription a customer pays for on a day: the product, its price and
- * how many of the price.
+ * how many of the price. Billing stores the product, price and quantity a
+ * subscription has now. For a day when the subscription's payments paid
+ * another amount, productName is "", amountCents is the amount a payment
+ * paid before tax and quantity is 1.
  */
 export interface PlanHeld {
   productName: string;
@@ -160,7 +177,7 @@ export interface ActiveTrial {
 
   /**
    * What the subscription adds to MRR when it converts: the price per month
-   * times its quantity, or times one when it has no quantity.
+   * times its quantity.
    */
   monthlyCents: number;
 }

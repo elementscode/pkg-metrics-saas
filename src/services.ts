@@ -1,4 +1,4 @@
-import { listPayments, listRefunds, listSubscriptions } from "@elements/billing";
+import { listPayments, listSubscriptions, monthlyRecurringRevenue } from "@elements/billing";
 import {
   History,
   addMonths,
@@ -20,7 +20,7 @@ import {
 import { Day, FailedPayments, Month, MrrCardData, MrrMovements, Overview, Trials } from "./models";
 
 /**
- * Each function here reads billing's subscriptions, payments and refunds
+ * Each function here reads billing's subscriptions and payments
  * through the functions billing exports and returns one metric. The math
  * and each metric's exact definition are in metrics.ts. Nothing is written.
  * A day is a UTC day, "2026-12-22", and a month is "2026-12". A day or
@@ -28,9 +28,14 @@ import { Day, FailedPayments, Month, MrrCardData, MrrMovements, Overview, Trials
  */
 
 /**
- * Billing's records, arranged for the metric functions. Call it once and
- * pass the History to the functions of metrics.ts to compute several
- * numbers from one read.
+ * Billing's records, arranged for the metric functions. Call it once for a
+ * request and pass the History to the functions of metrics.ts to compute
+ * several numbers from one read.
+ *
+ * It reads every subscription and every payment. A payment's state says
+ * whether it was refunded, so the refunds are not read. The currency is the
+ * one billing's monthlyRecurringRevenue() reports, which is billing's
+ * currency option.
  *
  * @server
  */
@@ -38,7 +43,8 @@ export function loadHistory(): History {
   return historyOf({
     subscriptions: listSubscriptions(),
     payments: listPayments(),
-    refunds: listRefunds(),
+    currency: monthlyRecurringRevenue().currency,
+    readAt: new Date(),
   });
 }
 
