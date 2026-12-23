@@ -30,8 +30,11 @@ saasMetrics.configure(config.saasMetrics, {
     switch (action) {
       case saasMetrics.SaasMetricsAction.Read:
         requireFinance();
-        break;
+
+        return true;
     }
+
+    return false;
   },
 });
 ```
@@ -62,7 +65,7 @@ interface SaasMetricsOptions {
 }
 
 interface SaasMetricsHooks {
-  authorize?: (action: SaasMetricsAction) => unknown;
+  authorize?: (action: SaasMetricsAction) => boolean | Promise<boolean>;
 }
 
 enum SaasMetricsAction {
@@ -76,9 +79,12 @@ name on the month page is a link to `${customerPath}/${customerId}`, where
 `customerId` is the id of the row in `billing.customers`. When it is not set,
 the name is plain text.
 
-`authorize` is given a `SaasMetricsAction` and throws to refuse the current
-session. When the app passes no `authorize`, the `load` function of each page
-throws a `ForbiddenError`.
+`authorize` is given a `SaasMetricsAction` and must return `true` to allow the
+current session, as the example above does after `requireFinance()`. When the
+hook returns nothing, `false` or any other value, and when the app passes no
+`authorize`, the `load` function of each page throws a `ForbiddenError`. An
+error the hook throws, such as an `AuthError` for a signed-out person, passes
+through unchanged.
 
 | Action | Allows | Functions that pass it |
 |---|---|---|

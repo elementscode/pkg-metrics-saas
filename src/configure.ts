@@ -20,10 +20,11 @@ export interface SaasMetricsOptions {
 export interface SaasMetricsHooks {
   /**
    * Decides whether the current session may take an action. It is given
-   * the action and throws to refuse. Each page's load calls it first with
+   * the action and returns true to allow it. Any other answer refuses:
+   * nothing, false, or a thrown error. Each page's load calls it first with
    * `SaasMetricsAction.Read`. With no `authorize` passed, it refuses.
    */
-  authorize?: (action: SaasMetricsAction) => unknown;
+  authorize?: (action: SaasMetricsAction) => boolean | Promise<boolean>;
 }
 
 const DEFAULTS: Required<SaasMetricsOptions> = {
@@ -68,19 +69,19 @@ export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session to
- * take the action. The hook's answer is waited for, so a hook that reads
- * the user's roles from the database refuses before anything is loaded or
+ * Throws unless the app's `authorize` hook returns true for the action. A
+ * missing hook, and a hook that returns nothing, false or any other value,
+ * refuses with a ForbiddenError. An error the hook throws passes through
+ * unchanged. The hook's answer is waited for, so a hook that reads the
+ * user's roles from the database refuses before anything is loaded or
  * written.
  *
  * @server
  */
 export function authorize(action: SaasMetricsAction): void {
-  if (!hooks.authorize) {
+  if (settle(hooks.authorize?.(action)) !== true) {
     throw new ForbiddenError(
       "@elements/saas-metrics: pass an authorize function to saasMetrics.configure() to allow access.",
     );
   }
-
-  settle(hooks.authorize(action));
 }

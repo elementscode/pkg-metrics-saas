@@ -8,6 +8,10 @@ const RES = {} as Response;
 
 const REFUSED = "refused after a wait";
 
+const OVERVIEW = { params: {}, query: {} } as unknown as Request;
+
+const MONTH = { params: { month: "2026-11" } } as unknown as Request;
+
 /** The message of what the call throws, or "" when it throws nothing. */
 async function thrown(call: () => unknown): Promise<string> {
   try {
@@ -36,18 +40,43 @@ test("an async authorize hook", () => {
       },
     });
 
-    equal(await thrown(() => loadOverview({ params: {}, query: {} } as unknown as Request, RES)), REFUSED);
-    equal(await thrown(() => loadMonth({ params: { month: "2026-11" } } as unknown as Request, RES)), REFUSED);
+    equal(await thrown(() => loadOverview(OVERVIEW, RES)), REFUSED);
+    equal(await thrown(() => loadMonth(MONTH, RES)), REFUSED);
     equal(asked, [SaasMetricsAction.Read, SaasMetricsAction.Read]);
   });
 
-  test("a hook that allows after a wait lets the overview load", async () => {
+  test("an async hook that returns true lets the overview load", async () => {
     configure({}, {
       authorize: async () => {
         await Promise.resolve();
+
+        return true;
       },
     });
 
-    equal(await thrown(() => loadOverview({ params: {}, query: {} } as unknown as Request, RES)), "");
+    equal(await thrown(() => loadOverview(OVERVIEW, RES)), "");
+  });
+
+  test("an async hook that returns false refuses both pages' load", async () => {
+    configure({}, {
+      authorize: async () => {
+        await Promise.resolve();
+
+        return false;
+      },
+    });
+
+    equal((await thrown(() => loadOverview(OVERVIEW, RES))).includes("pass an authorize function"), true);
+    equal((await thrown(() => loadMonth(MONTH, RES))).includes("pass an authorize function"), true);
+  });
+
+  test("a hook that returns nothing refuses both pages' load", async () => {
+    // An app written for the earlier rule, where only a throw refused.
+    const nothing = (() => {}) as unknown as () => boolean;
+
+    configure({}, { authorize: nothing });
+
+    equal((await thrown(() => loadOverview(OVERVIEW, RES))).includes("pass an authorize function"), true);
+    equal((await thrown(() => loadMonth(MONTH, RES))).includes("pass an authorize function"), true);
   });
 });

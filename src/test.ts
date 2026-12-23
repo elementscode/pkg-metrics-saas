@@ -200,7 +200,7 @@ test("saas-metrics", () => {
       trialEndsAt: new Date(now.getTime() + 14 * 86400000),
     });
 
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
 
     const data = loadOverview({} as Request, RES);
 
@@ -219,7 +219,7 @@ test("saas-metrics", () => {
     await paying("first", "2025-11-03");
     await paying("second", "2025-12-10", SubscriptionStatus.PastDue);
 
-    configure({ path: "/numbers" }, { authorize: () => {} });
+    configure({ path: "/numbers" }, { authorize: () => true });
 
     const data = loadOverview({} as Request, RES);
 
@@ -264,7 +264,7 @@ test("saas-metrics", () => {
   test("the month page's load is not found for a month that has no page", async () => {
     await paying("first", "2025-11-03");
 
-    configure({}, { authorize: () => {} });
+    configure({}, { authorize: () => true });
 
     const nextYear = `${new Date().getUTCFullYear() + 1}-01`;
 
@@ -325,7 +325,7 @@ test("saas-metrics", () => {
       grossCents: 50000,
     });
 
-    configure({ path: "/numbers", customerPath: "/people" }, { authorize: () => {} });
+    configure({ path: "/numbers", customerPath: "/people" }, { authorize: () => true });
 
     const data = loadMonth({ params: { month: "2026-03" } } as unknown as Request, RES);
     const m = data.movements;
@@ -357,7 +357,7 @@ test("saas-metrics", () => {
     equal(page.includes("Team plan, $250 a month \u00d7 2"), true);
 
     // With no customerPath the name is plain text.
-    configure({ path: "/numbers" }, { authorize: () => {} });
+    configure({ path: "/numbers" }, { authorize: () => true });
 
     const plain = new MonthPage({ data: loadMonth({ params: { month: "2026-03" } } as unknown as Request, RES) }).toHtml();
 
@@ -366,7 +366,7 @@ test("saas-metrics", () => {
   });
 
   test("the overview page's load sends a request with ?month= on to that month's page", () => {
-    configure({ path: "/numbers" }, { authorize: () => {} });
+    configure({ path: "/numbers" }, { authorize: () => true });
 
     // A test has no browser to send anywhere, so redirect throws and its
     // message holds the address the page asked for.
