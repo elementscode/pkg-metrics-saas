@@ -31,17 +31,29 @@ All three hooks are required. The pages refuse every request without
 `subscriptionChanges`.
 
 ```ts setup/packages.ts
-import { session } from "@elements/app";
+import * as auth from "@elements/auth";
 import * as metricsSaas from "@elements/metrics-saas";
+import { MetricsSaasAction } from "@elements/metrics-saas/models";
 
 metricsSaas.configure({}, {
-  authorize: () => session.isLoggedIn(),
+  authorize: (action) => {
+    switch (action) {
+      case MetricsSaasAction.Read:
+        auth.requireRoles(["finance"]);
+
+        return true;
+
+      default:
+        return false;
+    }
+  },
   subscriptions: () => [],
   subscriptionChanges: () => [],
 });
 ```
 
-With `() => []` every number on the pages is zero. Hooks below returns the
+This `authorize` allows the pages to a user with the `finance` role of
+`@elements/auth`. With `() => []` every number on the pages is zero. Hooks below returns the
 rows of `@elements/billing`.
 
 ### Routes
@@ -191,7 +203,7 @@ The package awaits each hook, and calls `subscriptions` and
 
 | Hook | Type | Returns |
 |---|---|---|
-| `authorize` | `(action: MetricsSaasAction) => boolean \| Promise<boolean>` | Only `true` allows the action. Any other value, and no hook, throw `ForbiddenError`. An error the hook throws is thrown on unchanged. |
+| `authorize` | `(action: MetricsSaasAction) => boolean \| Promise<boolean>` | Only `true` allows the action. Any other value, and no hook, throw `ForbiddenError`. An error the hook throws is thrown on unchanged. With nobody signed in the package throws `ForbiddenError` and does not call the hook. |
 | `subscriptions` | `() => MetricSubscription[] \| Promise<MetricSubscription[]>` | Every subscription as it is now. |
 | `subscriptionChanges` | `() => MetricChange[] \| Promise<MetricChange[]>` | One row for each subscription when it was added, and one each time its status, price or quantity changed. A row describes the subscription from `occurredAt` until the next row of the same subscription. |
 
