@@ -204,7 +204,7 @@ function rates(data: MonthData): Rate[] {
     >
       <ToolbarForm slot="toolbar" label="Filter movements" summary={people(data.moved.total)}>
         <NativeSelect name="kind" value={data.kind} options={KIND_OPTIONS} aria-label="Movement" />
-        <Button slot="actions" type="submit">Filter</Button>
+        <Button slot="actions" type="submit" variant="outline">Filter</Button>
       </ToolbarForm>
 
       <Table label="Customers whose recurring revenue changed">

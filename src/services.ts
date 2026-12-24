@@ -5,7 +5,7 @@ import { Day, FailedPayments, MrrMovements, Overview } from "./models";
 /**
  * Each function here reads the subscriptions and their history through the
  * app's hooks and returns one metric. The math and each metric's exact
- * definition are in metrics.ts. Nothing is written. A day is a UTC day,
+ * definition are in metrics.ts. Nothing is written. A day is a calendar day,
  * "2026-12-22", and a month is "2026-12". A day or month left out is
  * today's.
  */
@@ -29,7 +29,8 @@ export function loadHistory(): History {
 }
 
 /**
- * Today as a UTC day.
+ * Today on the app server's clock: the local day of the time zone its
+ * process runs in, which is the day the app's other pages print.
  *
  * @server
  */

@@ -3,6 +3,7 @@ import { at, canceled, change, subscription, trialing } from "./fixtures";
 import {
   arpuOf,
   customerChurnRateOf,
+  dayOf,
   failedPaymentsOf,
   firstMonthOf,
   historyOf,
@@ -132,6 +133,14 @@ const MONTHS = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"
 
 const MONTH_ENDS = ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31", "2026-06-30"];
 
+test("the day of a time is the day on the server's clock", () => {
+  // Half past eleven at night on the server's clock is still that day,
+  // in whatever time zone the server runs.
+  equal(dayOf(new Date(2026, 11, 23, 23, 30)), "2026-12-23");
+  equal(dayOf(new Date(2026, 11, 24, 0, 30)), "2026-12-24");
+  equal(dayOf("2026-12-23"), "2026-12-23");
+});
+
 test("mrr at the end of a day is the sum of what each subscription's row in force adds", () => {
   equal(MONTH_ENDS.map((day) => mrrOf(history, day)), [21000, 25000, 55000, 58000, 58000, 64000]);
 
@@ -201,6 +210,47 @@ test("more seats is expansion, fewer is contraction, and a cancellation is churn
 
   equal([may.contractionCents, may.contractedCustomers], [10000, 1]);
   equal(may.expansionCents, 0);
+});
+
+test("a subscription canceled at its period's end churns in the month the period ends", () => {
+  // The customer cancels in February, and the period that is paid for ends
+  // on March 5. The subscription keeps the status active and its history
+  // has no row for the end: endedAt alone says when it stopped.
+  const rows = [change("p", "2026-01-05", 10000)];
+
+  const ending = subscription("p", {
+    canceledAt: at("2026-02-20"),
+    currentPeriodEndsAt: at("2026-03-05"),
+    endedAt: at("2026-03-05"),
+  });
+
+  // Read before the period ends, the subscription still pays.
+  const running = historyOf({ subscriptions: [ending], changes: rows, readAt: at("2026-02-25") });
+
+  equal(mrrOf(running, "2026-02-25"), 10000);
+  equal(mrrMovementsOf(running, "2026-02", "2026-02-25").churnedCents, 0);
+
+  // Read in May, after the period ended, it adds nothing now.
+  const ended = historyOf({
+    subscriptions: [{ ...ending, recurringCents: 0 }],
+    changes: rows,
+    readAt: at("2026-05-10"),
+  });
+
+  equal(mrrOf(ended, "2026-02-28"), 10000);
+  equal(mrrOf(ended, "2026-03-04"), 10000);
+  equal(mrrOf(ended, "2026-03-05"), 0);
+  equal(mrrOf(ended, "2026-03-31"), 0);
+
+  const march = mrrMovementsOf(ended, "2026-03");
+
+  equal([march.churnedCents, march.churnedCustomers], [10000, 1]);
+  equal(march.customers.map((each) => [each.customerId, each.kind]), [["p", "churned"]]);
+
+  // The churn is counted once, in March, and in no later month.
+  equal(mrrMovementsOf(ended, "2026-04").churnedCents, 0);
+  equal(mrrMovementsOf(ended, "2026-05", "2026-05-10").churnedCents, 0);
+  equal(customerChurnRateOf(ended, "2026-03"), 1);
 });
 
 test("a customer who comes back is a reactivation, not new", () => {

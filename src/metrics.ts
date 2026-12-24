@@ -39,6 +39,8 @@ import {
  *   nothing.
  * - A subscription or a row priced in another currency than the records'
  *   currency adds nothing.
+ * - From the day a subscription stopped on, the day of its endedAt, it
+ *   adds nothing, whatever its rows say.
  *
  * A pastDue subscription still counts in MRR when its recurringCents says
  * so. failedPaymentsOf lists it as revenue at risk.
@@ -159,9 +161,25 @@ export interface History {
   readOn: Day | null;
 }
 
-/** The UTC day of a time, "2026-12-22". */
+/* Two digits of a month or a day of the month: "03" for 3. */
+function two(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * The calendar day of a time on the app server's clock, "2026-12-22". The
+ * day is the server's local day, in the time zone its process runs in, so
+ * it is the day a page of the app prints for the same moment. A string
+ * that is already a day is returned as it is.
+ */
 export function dayOf(at: Date | string): Day {
-  return new Date(at).toISOString().slice(0, 10);
+  if (typeof at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(at)) {
+    return at;
+  }
+
+  const time = new Date(at);
+
+  return `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())}`;
 }
 
 /** The month of a day, "2026-12". */
@@ -339,8 +357,14 @@ export function historyOf(records: Records): History {
 /* What a subscription adds at the end of a day and the plan it is for, or
    null when it adds nothing then. From the day the subscriptions were read
    on, it is the subscription's own row. Before that day it is the last row
-   of its history on or before the day. */
+   of its history on or before the day. From the day it stopped on it adds
+   nothing, whatever its rows say: a subscription canceled at its period's
+   end keeps its status until then, and its history has no row for the end. */
 function stateOn(history: History, timeline: Timeline, day: Day): State | null {
+  if (timeline.end !== null && day >= timeline.end) {
+    return null;
+  }
+
   if (history.readOn !== null && day >= history.readOn) {
     return timeline.cents > 0 ? { cents: timeline.cents, held: timeline.plan } : null;
   }

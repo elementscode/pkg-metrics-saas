@@ -5,12 +5,12 @@ export enum MetricsSaasAction {
 }
 
 /**
- * A calendar day in UTC, written "2026-12-22". A number "on" a day is the
+ * A calendar day, written "2026-12-22". A number "on" a day is the
  * number at the end of that day.
  */
 export type Day = string;
 
-/** A calendar month in UTC, written "2026-12". */
+/** A calendar month, written "2026-12". */
 export type Month = string;
 
 /**
@@ -45,7 +45,10 @@ export enum MetricStatus {
  *   currency than the currency option adds nothing to a sum of money.
  * - startedAt is when the subscription began, its trial included.
  *   trialEndsAt is when the trial ends or ended, and null with no trial.
- * - endedAt is when the subscription stopped, and null while it runs.
+ * - endedAt is when the subscription stopped, and null while it runs. From
+ *   the day of endedAt on, the subscription adds nothing to MRR. A
+ *   subscription canceled at the end of its period has its endedAt on
+ *   that day and churns then, with no row of history for it.
  */
 export interface MetricSubscription {
   id: string;

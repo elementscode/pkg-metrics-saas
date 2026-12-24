@@ -8,7 +8,7 @@ app passes two hooks that return the subscriptions and their history, each
 row with `recurringCents`, the amount the row adds to recurring revenue per
 month. The package adds those amounts up and never computes one from a price.
 
-Money is an integer number of cents. A day is a UTC day written
+Money is an integer number of cents. A day is a calendar day written
 `"2026-12-22"`, a month is written `"2026-12"`, and a rate is a fraction:
 `0.05` is 5%.
 
@@ -192,7 +192,7 @@ have the `@server` build tag and call the hooks. A day left out is today.
 | `mrrByMonth(months = 12, asOf?)` | `MrrMovements[]`: the movements of each of the last months, the oldest first. |
 | `failedPayments(asOf?)` | `FailedPayments` (`{ asOf, atRiskCents, subscriptions }`): the subscriptions whose status is `pastDue` now, each `{ subscriptionId, customerId, customerName, customerEmail, monthlyCents }`, and `atRiskCents`, the sum. The package reads no payment, so a payment that failed is known only from the `pastDue` status of its subscription. |
 | `overview(asOf?)` | `Overview`: one `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. |
-| `today()` | Today as a UTC day. |
+| `today()` | Today on the app server's clock, as its local day. |
 
 The functions below read no hook and no clock. Each takes a `History`, which
 `historyOf({ subscriptions, changes, currency?, readAt? })` builds from rows.
@@ -217,7 +217,7 @@ The functions below read no hook and no clock. Each takes a `History`, which
 | `monthDetailOf(history, month, asOf)` | `MonthDetail`: the month's `MrrMovements`, its `TrialsDecided`, its three rates, `previousMonth` and `nextMonth`. Null for text that is not a month, a month after the month of `asOf`, and a month before the first subscription. |
 | `firstMonthOf(history)` | The month of the first subscription, or null. |
 | `failedPaymentsOf(history, asOf)`, `overviewOf(history, asOf)` | What `failedPayments` and `overview` return, from a `History`. |
-| `dayOf(at)`, `monthOf(day)`, `addMonths(month, count)`, `lastDayOf(month)` | Calendar arithmetic on days and months. |
+| `dayOf(at)`, `monthOf(day)`, `addMonths(month, count)`, `lastDayOf(month)` | Calendar arithmetic on days and months. `dayOf` gives the day of a time on the app server's clock. |
 | `statementOf(history, month, asOf, months = 12)` | `MrrTotals[]`: the movements of the month and of the months before it, the oldest first, with no month before the first subscription. The ending MRR of a month is the starting MRR of the next. `STATEMENT_MONTHS` is the 12. |
 | `netNewMrrOf(totals)` | `newCents + expansionCents + reactivationCents - contractionCents - churnedCents`: the change of MRR over the month. |
 | `statementSums(totals)` | True when `startCents` plus `netNewMrrOf(totals)` is `endCents`, and `startCustomers + newCustomers + reactivatedCustomers - churnedCustomers` is `endCustomers`. |
@@ -272,7 +272,7 @@ interface MetricSubscription {
   trialEndsAt: Date | null;
   currentPeriodEndsAt: Date | null;
   canceledAt: Date | null;
-  endedAt: Date | null;
+  endedAt: Date | null; // from this day on the subscription adds nothing to MRR
   recurringCents: number; // what the subscription adds per month now
 }
 
