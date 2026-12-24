@@ -176,9 +176,8 @@ export function subscriptionChanges(): MetricChange[] {
 }
 ```
 
-The saas scaffold shows this package in a full app:
-`apps/saas/setup/packages.ts` and
-`apps/saas/app/pages/metrics-month/template.ehtml`.
+`elements scaffold show saas` describes the saas scaffold, which uses this
+package in `setup/packages.ts` and `app/pages/metrics-month/template.ehtml`.
 
 ## Exports
 
