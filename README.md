@@ -65,20 +65,22 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/metrics/overview/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { OverviewData } from "@elements/metrics-saas/pages/overview";
 import { Overview } from "@elements/metrics-saas/pages/overview/template";
 
 <html lang="en" (
   data: OverviewData,
 )>
-  <head>
-    <title>{data.title}</title>
-  </head>
+  <head><title>{data.title}</title></head>
   <body>
     <Overview {data} links={{ month: null, movement: null }} />
   </body>
 </html>
+```
+
+```css app/pages/metrics/overview/style.css
+@import "#app/shared/styles/page.css";
 ```
 
 The two optional pages are written the same way, with the folder, tag, data
