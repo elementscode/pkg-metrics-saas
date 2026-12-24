@@ -9,6 +9,7 @@ import { Movement as MovementPage } from "./pages/movement/template";
 import { netNewMrrOf, statementSums } from "./metrics";
 import loadOverview from "./pages/overview";
 import { Overview as OverviewPage } from "./pages/overview/template";
+import { today } from "./services";
 
 /* A page's load function is given a response. The pages do not use it. */
 const RES = {} as Response;
@@ -290,10 +291,11 @@ test("metrics-saas", () => {
     equal(hrefsOf(page).filter((href) => href.startsWith("?kind=")), ["?kind=new", "?kind=new"]);
 
     // Every link to another page comes from the app's links: the way back,
-    // the month before, the month after, the statement of every month and
-    // each customer.
+    // which leads to the statement of every month, the month before, the
+    // month after, the statement of every month and each customer.
+    equal(page.includes("MRR Movement"), true);
     equal(appLinks(page), [
-      "/numbers",
+      "/numbers/statement",
       "/numbers/of/2026-02",
       "/numbers/of/2026-04",
       "/numbers/statement",
@@ -306,9 +308,11 @@ test("metrics-saas", () => {
     equal(page.includes("action="), false);
 
     // With no link to a customer's page each name is written with no link,
-    // and with no link to the movement page the statement has no button to it.
+    // and with no link to the movement page the statement has no button to
+    // it and the way back leads to the overview.
     const plain = new MonthPage({ data, links: { ...MONTH_LINKS, movement: null, customer: null } }).toHtml();
 
+    equal(plain.includes("MRR Movement"), false);
     equal(appLinks(plain), ["/numbers", "/numbers/of/2026-02", "/numbers/of/2026-04"]);
     equal(plain.includes("All months"), false);
     equal(plain.includes("<span>third</span>"), true);
@@ -326,15 +330,15 @@ test("metrics-saas", () => {
 
     equal([first.previousMonth, first.nextMonth], [null, "2025-12"]);
     equal(firstPage.includes('rel="prev"'), false);
-    equal(appLinks(firstPage), ["/numbers", "/numbers/of/2025-12", "/numbers/statement", "/people/first"]);
+    equal(appLinks(firstPage), ["/numbers/statement", "/numbers/of/2025-12", "/numbers/statement", "/people/first"]);
 
-    const running = new Date().toISOString().slice(0, 7);
+    const running = today().slice(0, 7);
     const last = loadMonth(request({}, { month: running }), RES);
     const lastPage = new MonthPage({ data: last, links: MONTH_LINKS }).toHtml();
 
     equal([last.nextMonth, last.current], [null, true]);
     equal(lastPage.includes('rel="next"'), false);
-    equal(appLinks(lastPage), ["/numbers", `/numbers/of/${last.previousMonth}`, "/numbers/statement"]);
+    equal(appLinks(lastPage), ["/numbers/statement", `/numbers/of/${last.previousMonth}`, "/numbers/statement"]);
     equal(statementSums(last.movements), true);
   });
 
@@ -355,7 +359,7 @@ test("metrics-saas", () => {
 
   test("the movement page has a column for each month, each adds up, and every link is the app's", () => {
     const rows: Rows = { subscriptions: [], changes: [] };
-    const running = new Date().toISOString().slice(0, 7);
+    const running = today().slice(0, 7);
 
     paying(rows, "first", `${running}-01`);
     serve(rows);

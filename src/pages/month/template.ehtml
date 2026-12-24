@@ -153,9 +153,10 @@ function rates(data: MonthData): Rate[] {
  * a filter by movement, and the month's trials and rates. data is what the
  * page's load function returns. links gives the address of the overview
  * page, of another month's page, of the movement page and of a customer's
- * page in the app. With links.movement null the statement has no button to
- * the statement of every month, and with links.customer null a customer's
- * name is text with no link.
+ * page in the app. The way back leads to the movement page, the statement
+ * of every month. With links.movement null it leads to the overview and the
+ * statement has no button to the statement of every month, and with
+ * links.customer null a customer's name is text with no link.
  */
 <Month (
   data: MonthData,
@@ -165,8 +166,8 @@ function rates(data: MonthData): Rate[] {
     <PageHeader
       title={data.title}
       description="What moved recurring revenue this month."
-      backHref={links.overview}
-      backText="Metrics"
+      backHref={links.movement ?? links.overview}
+      backText={links.movement !== null ? "MRR Movement" : "Metrics"}
     >
       <ButtonLink e:if={data.previousMonth !== null} slot="actions" variant="outline" rel="prev"
                   href={links.month(data.previousMonth ?? "")}>← {monthLong(data.previousMonth ?? "")}</ButtonLink>
