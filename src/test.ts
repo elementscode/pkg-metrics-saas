@@ -1,5 +1,5 @@
-import { Request, Response, test, equal } from "@elements/app";
-import { configure } from "./configure";
+import { Request, Response, session, test, equal } from "@elements/app";
+import { MetricsSaasHooks, MetricsSaasOptions, configure as setHooks } from "./configure";
 import { at, change, subscription, trialing } from "./fixtures";
 import { MetricChange, MetricStatus, MetricSubscription, MetricsSaasAction } from "./models";
 import loadMonth from "./pages/month";
@@ -13,6 +13,16 @@ import { today } from "./services";
 
 /* A page's load function is given a response. The pages do not use it. */
 const RES = {} as Response;
+
+/*
+ * Sets the package up as an app does and signs a user in, because the
+ * package refuses a request with no user before it asks a hook. A test
+ * starts with nobody signed in. signed-out.test.ts tests that refusal.
+ */
+function configure(opts?: MetricsSaasOptions, fns?: MetricsSaasHooks): void {
+  session.login("019b0000-0000-7000-8000-0000000000a1");
+  setHooks(opts, fns);
+}
 
 /* The links of each page, as an app's wrapper template passes them. */
 const OVERVIEW_LINKS = { month: (month: string) => `/numbers/of/${month}`, movement: "/numbers/statement" };

@@ -1,11 +1,21 @@
-import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
-import { configure } from "./configure";
+import { ForbiddenError, Request, Response, session, test, equal } from "@elements/app";
+import { MetricsSaasHooks, MetricsSaasOptions, configure as setHooks } from "./configure";
 import { MetricsSaasAction } from "./models";
 import loadMonth from "./pages/month";
 import loadMovement from "./pages/movement";
 import loadOverview from "./pages/overview";
 
 const RES = {} as Response;
+
+/*
+ * Sets the package up as an app does and signs a user in, because the
+ * package refuses a request with no user before it asks a hook. A test
+ * starts with nobody signed in. signed-out.test.ts tests that refusal.
+ */
+function configure(opts?: MetricsSaasOptions, fns?: MetricsSaasHooks): void {
+  session.login("019b0000-0000-7000-8000-0000000000a1");
+  setHooks(opts, fns);
+}
 
 const REFUSED = "refused after a wait";
 
