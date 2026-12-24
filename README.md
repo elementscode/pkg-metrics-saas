@@ -3,11 +3,11 @@
 The numbers of a subscription business: monthly recurring revenue (MRR), the
 movements of MRR in each month, churn, net revenue retention, average revenue
 per customer, lifetime value, trials and revenue at risk, with three pages
-that show them. The package has no table and imports no other catalog
-package. The app passes two hooks that return the subscriptions and their
-history, each row with `recurringCents`, the amount the row adds to
-recurring revenue per month. The package adds those amounts up and never
-computes one from a price.
+that show them. The app passes two hooks that return the subscriptions and
+their history, each row with `recurringCents`, the amount the row adds to
+recurring revenue per month. The package adds those amounts up.
+
+Its page: https://elements.dev/packages/@elements/metrics-saas
 
 Money is an integer number of cents. A day is written `"2026-12-22"`, a
 month `"2026-12"`, and a rate is a fraction: `0.05` is 5%.
