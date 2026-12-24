@@ -174,13 +174,23 @@ function rates(data: MonthData): Rate[] {
                   href={links.month(data.nextMonth ?? "")}>{monthLong(data.nextMonth ?? "")} →</ButtonLink>
     </PageHeader>
 
-    <Card class="metrics-saas-month-card" title="MRR movement" description={statementNote(data)}>
-      <ButtonLink e:if={links.movement !== null} slot="action" variant="outline" size="sm"
-                  href={links.movement ?? ""}>All months</ButtonLink>
-      <CardContent>
-        <MonthStatement totals={data.movements} currency={data.currency} />
-      </CardContent>
-    </Card>
+    <div class="metrics-saas-month-row">
+      <div class="metrics-saas-month-statements">
+        <Card title="MRR movement" description={statementNote(data)}>
+          <ButtonLink e:if={links.movement !== null} slot="action" variant="outline" size="sm"
+                      href={links.movement ?? ""}>All months</ButtonLink>
+          <CardContent>
+            <MonthStatement totals={data.movements} block="mrr" currency={data.currency} />
+          </CardContent>
+        </Card>
+
+        <Card title="Customers" description="Starting customers plus new and reactivated, less churned.">
+          <CardContent>
+            <MonthStatement totals={data.movements} block="customers" label="Customers" />
+          </CardContent>
+        </Card>
+      </div>
+    </div>
 
     <TableFrame
       page={data.moved.page}

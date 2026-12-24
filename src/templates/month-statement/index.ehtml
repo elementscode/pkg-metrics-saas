@@ -28,43 +28,51 @@ interface Row {
   customers: string;
 }
 
-function rows(totals: MrrTotals, currency: string): Row[] {
-  const cents = statementHasCents([totals]);
+/** The block of the statement a MonthStatement draws: the amounts of MRR, or the counts of customers. */
+export type StatementBlock = "mrr" | "customers";
 
-  return STATEMENT_LINES.map((line) => {
-    const value = line.value === null ? null : line.value(totals);
+/* The rows of one block. The heading row of a block is left out: whoever
+   places the statement titles it. */
+function rows(totals: MrrTotals, block: StatementBlock, currency: string): Row[] {
+  const cents = statementHasCents([totals]);
+  const lines = STATEMENT_LINES.filter((line) => line.value !== null && line.money === (block === "mrr"));
+
+  return lines.map((line) => {
+    const value = line.value === null ? 0 : line.value(totals);
 
     return {
       label: line.label,
       about: line.about,
       level: line.level,
-      text: value === null ? "" : statementFigure(line, value, cents, currency),
-      href: value === null || value === 0 || line.kind === "" ? "" : `?kind=${line.kind}`,
+      text: statementFigure(line, value, cents, currency),
+      href: value === 0 || line.kind === "" ? "" : `?kind=${line.kind}`,
       customers: line.customers === null ? "" : customersText(line.customers(totals)),
     };
   });
 }
 
 /**
- * The movement of MRR in one month as a statement, one row to a line:
- * starting MRR, what was added and what was taken away in parentheses, net
- * new MRR and ending MRR, each amount with the count of customers behind
- * it, then the same for the count of customers. totals is one month of
- * what statementOf or mrrByMonth().map(totalsOf) returns.
+ * One block of the movement of MRR in one month as a statement, one row to
+ * a line. block "mrr" is starting MRR, what was added and what was taken
+ * away in parentheses, net new MRR and ending MRR, each amount with the
+ * count of customers behind it. block "customers" is the same for the count
+ * of customers, from starting customers to ending customers. totals is one
+ * month of what statementOf or mrrByMonth().map(totalsOf) returns.
  *
  * Each row's name has an info button with what the row counts. The figure
  * of a movement is a query link, "?kind=new", which the month page reads
  * to filter its table of customers. A statement that does not add up says
- * so over the table.
+ * so over the MRR block.
  */
 <MonthStatement (
   totals: MrrTotals,
+  block: StatementBlock = "mrr",
   currency: string = "USD",
   label: string = "MRR movement",
 )>
   <div class="metrics-saas-month-statement-frame stack is-md">
     <Alert
-      e:if={!statementSums(totals)}
+      e:if={block === "mrr" && !statementSums(totals)}
       variant="danger"
       title="This statement does not add up."
       description="Starting MRR plus net new MRR of a month is not its ending MRR."
@@ -72,14 +80,14 @@ function rows(totals: MrrTotals, currency: string): Row[] {
 
     <table class="metrics-saas-month-statement" aria-label={label}>
       <tbody>
-        <tr e:for={row of rows(totals, currency)} class={`is-${row.level}`}>
+        <tr e:for={row of rows(totals, block, currency)} class={`is-${row.level}`}>
           <th scope="row">
             <span class="metrics-saas-month-statement-name">
               <span>{row.label}</span>
               <TooltipInfo e:if={row.about !== ""} label={`About ${row.label}`} content={row.about} />
             </span>
           </th>
-          <td class="metrics-saas-month-statement-count">{row.customers}</td>
+          <td e:if={block === "mrr"} class="metrics-saas-month-statement-count">{row.customers}</td>
           <td class="metrics-saas-month-statement-figure">
             <a e:if={row.href !== ""} class="metrics-saas-month-statement-link" href={row.href}>{row.text}</a>
             <span e:else>{row.text}</span>

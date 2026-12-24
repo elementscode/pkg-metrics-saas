@@ -3,10 +3,13 @@
 /* Rules go in the templates layer, so an app's overrides layer restyles
    them without editing the package. Only @elements/ui tokens are used. */
 @layer templates {
-  /* One column of a printed statement: it is as wide as a column of
-     figures reads well, and never stretched across a wide page. */
+  /* The statement fills the card it is in, so its figures end at the
+     card's edge, under the button of the card's header. The rule under
+     each row leads the eye from a name to its figure. Past 60rem, wider
+     than half of a 2040px window, it stops, so a name and its figure are
+     never further apart than that. */
   .metrics-saas-month-statement-frame {
-    max-width: 32rem;
+    max-width: 60rem;
   }
 
   .metrics-saas-month-statement {
@@ -53,11 +56,6 @@
     gap: var(--space-1-5);
   }
 
-  /* A line is set in under the heading of its block. */
-  .metrics-saas-month-statement .is-line th {
-    padding-inline-start: var(--space-3);
-  }
-
   /* A figure links to the customers behind it. It reads as the statement's
      own text until the pointer is on it. */
   .metrics-saas-month-statement-link {
@@ -68,17 +66,6 @@
   .metrics-saas-month-statement-link:hover {
     color: var(--accent);
     text-decoration: underline;
-  }
-
-  /* The heading of a block: MRR, then the customers. */
-  .metrics-saas-month-statement .is-heading th {
-    color: var(--ink);
-    font-weight: var(--weight-semibold);
-  }
-
-  .metrics-saas-month-statement .is-heading:not(:first-child) th,
-  .metrics-saas-month-statement .is-heading:not(:first-child) td {
-    padding-top: var(--space-5);
   }
 
   /* A rule over net new MRR closes the lines it adds up. */

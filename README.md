@@ -230,7 +230,7 @@ the `info` attribute of a `StatCard` of `@elements/ui`.
 | Template | Import | Attributes |
 |---|---|---|
 | `<MovementStatement>` | `@elements/metrics-saas/templates/movement-statement` | `months`, `currency?`, `monthLink?`, `label?` |
-| `<MonthStatement>` | `@elements/metrics-saas/templates/month-statement` | `totals`, `currency?`, `label?` |
+| `<MonthStatement>` | `@elements/metrics-saas/templates/month-statement` | `totals`, `block?`, `currency?`, `label?` |
 | `<MrrChart>` | `@elements/metrics-saas/templates/mrr-chart` | `months`, `currency?`, `onMonth?` |
 | `<MovementsChart>` | `@elements/metrics-saas/templates/movements-chart` | `months`, `currency?`, `onMonth?` |
 | `<CustomersChart>` | `@elements/metrics-saas/templates/customers-chart` | `months`, `onMonth?` |
@@ -241,7 +241,9 @@ clicks. `<MovementStatement>` takes the same `months`, or the result of
 `statementOf`. `monthLink: (month: string) => string` returns the address of
 the app's month page, and with it each month's name and each movement's
 figure is a link. `<MonthStatement>` takes one month of `months` as `totals`
-and draws that month alone. The figure of each movement is the query link
+and draws one block of that month alone: `block="mrr"`, from starting MRR to
+ending MRR, or `block="customers"`, from starting customers to ending
+customers. The figure of each movement is the query link
 `?kind=new`, which the month page reads.
 
 ## Hooks
