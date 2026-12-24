@@ -3,11 +3,12 @@ import type { OverviewData, OverviewLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
 import { ButtonLink } from "@elements/ui/button";
-import { Card, CardContent } from "@elements/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@elements/ui/card";
 import { PageHeader } from "@elements/ui/page-header";
 import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
+import { TooltipInfo } from "@elements/ui/tooltip";
 import {
   changeTone,
   count,
@@ -22,6 +23,7 @@ import {
   pointChange,
   relativeChange,
 } from "../../format";
+import { ABOUT } from "../../metrics";
 import { ActiveTrial, TrialsDecided } from "../../models";
 import { CustomersChart } from "../../templates/customers-chart";
 import { MovementsChart } from "../../templates/movements-chart";
@@ -118,6 +120,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
     <div class="stat-cards">
       <StatCard
         label="MRR"
+        info={ABOUT.mrr}
         value={money(data.overview.mrr.value, data.overview.currency)}
         change={relativeChange(data.overview.mrr)}
         tone={changeTone(data.overview.mrr)}
@@ -125,6 +128,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="ARR"
+        info={ABOUT.arr}
         value={money(data.overview.arr.value, data.overview.currency)}
         change={relativeChange(data.overview.arr)}
         tone={changeTone(data.overview.arr)}
@@ -132,6 +136,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="Paying customers"
+        info={ABOUT.payingCustomers}
         value={count(data.overview.payingCustomers.value)}
         change={relativeChange(data.overview.payingCustomers)}
         tone={changeTone(data.overview.payingCustomers)}
@@ -139,6 +144,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="ARPU"
+        info={ABOUT.arpu}
         value={money(data.overview.arpu.value, data.overview.currency)}
         change={relativeChange(data.overview.arpu)}
         tone={changeTone(data.overview.arpu)}
@@ -146,6 +152,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="Net revenue retention"
+        info={ABOUT.netRevenueRetention}
         value={percent(data.overview.netRevenueRetention.value)}
         change={pointChange(data.overview.netRevenueRetention)}
         tone={changeTone(data.overview.netRevenueRetention)}
@@ -153,6 +160,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="Customer churn"
+        info={ABOUT.customerChurnRate}
         value={percent(data.overview.customerChurnRate.value)}
         change={pointChange(data.overview.customerChurnRate)}
         tone={changeTone(data.overview.customerChurnRate, false)}
@@ -160,6 +168,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="Trial conversion"
+        info={ABOUT.trialConversionRate}
         value={trialRate(data.overview.trialConversionRate.value)}
         change={trialNote(data.trials, pointChange(data.overview.trialConversionRate))}
         tone={changeTone(data.overview.trialConversionRate)}
@@ -167,6 +176,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
 
       <StatCard
         label="Revenue at risk"
+        info={ABOUT.revenueAtRisk}
         value={money(data.overview.revenueAtRisk.value, data.overview.currency)}
         note={`${data.pastDue.total} past due`}
       />
@@ -179,7 +189,16 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
     </Card>
 
     <div class="metrics-saas-panels">
-      <Card title="MRR movements" description="New, expansion and reactivation add. Contraction and churn take away.">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <span class="metrics-saas-title">
+              <span>MRR movements</span>
+              <TooltipInfo label="About MRR movements" content={ABOUT.movements} />
+            </span>
+          </CardTitle>
+          <CardDescription>New, expansion and reactivation add. Contraction and churn take away.</CardDescription>
+        </CardHeader>
         <CardContent>
           <MovementsChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
         </CardContent>

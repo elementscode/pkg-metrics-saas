@@ -1,0 +1,356 @@
+import "./style.css";
+import { Alert } from "@elements/ui/alert";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TooltipInfo } from "@elements/ui/tooltip";
+import { count, money, moneyWithCents, monthLong, monthName } from "../../format";
+import { ABOUT, netNewMrrOf, statementSums } from "../../metrics";
+import { MovementKind, MrrTotals } from "../../models";
+
+/* How a row is drawn: the heading of a block, a line of it, the subtotal
+   under its lines, or the total that closes it. */
+type Level = "heading" | "line" | "subtotal" | "total";
+
+/* One row of the statement before its figures are written. */
+interface Line {
+  label: string;
+  about: string;
+  level: Level;
+
+  /* The row's number of a month, or null for a heading, which has none. */
+  value: ((totals: MrrTotals) => number) | null;
+
+  /* True for an amount of money, false for a count of customers. */
+  money: boolean;
+
+  /* True for a row that is taken away: its figure is in parentheses. */
+  less: boolean;
+
+  /* The movement the row counts, which the month page filters its table
+     by, or "" for a row that counts no single movement. */
+  kind: MovementKind | "";
+}
+
+const LINES: Line[] = [
+  { label: "MRR", about: "", level: "heading", value: null, money: true, less: false, kind: "" },
+  {
+    label: "Starting MRR",
+    about: ABOUT.startingMrr,
+    level: "line",
+    value: (totals) => totals.startCents,
+    money: true,
+    less: false,
+    kind: "",
+  },
+  {
+    label: "New",
+    about: ABOUT.newMrr,
+    level: "line",
+    value: (totals) => totals.newCents,
+    money: true,
+    less: false,
+    kind: "new",
+  },
+  {
+    label: "Expansion",
+    about: ABOUT.expansionMrr,
+    level: "line",
+    value: (totals) => totals.expansionCents,
+    money: true,
+    less: false,
+    kind: "expansion",
+  },
+  {
+    label: "Reactivation",
+    about: ABOUT.reactivationMrr,
+    level: "line",
+    value: (totals) => totals.reactivationCents,
+    money: true,
+    less: false,
+    kind: "reactivation",
+  },
+  {
+    label: "Contraction",
+    about: ABOUT.contractionMrr,
+    level: "line",
+    value: (totals) => totals.contractionCents,
+    money: true,
+    less: true,
+    kind: "contraction",
+  },
+  {
+    label: "Churned",
+    about: ABOUT.churnedMrr,
+    level: "line",
+    value: (totals) => totals.churnedCents,
+    money: true,
+    less: true,
+    kind: "churned",
+  },
+  {
+    label: "Net new MRR",
+    about: ABOUT.netNewMrr,
+    level: "subtotal",
+    value: netNewMrrOf,
+    money: true,
+    less: false,
+    kind: "",
+  },
+  {
+    label: "Ending MRR",
+    about: ABOUT.endingMrr,
+    level: "total",
+    value: (totals) => totals.endCents,
+    money: true,
+    less: false,
+    kind: "",
+  },
+  { label: "Customers", about: "", level: "heading", value: null, money: false, less: false, kind: "" },
+  {
+    label: "Starting customers",
+    about: ABOUT.startingCustomers,
+    level: "line",
+    value: (totals) => totals.startCustomers,
+    money: false,
+    less: false,
+    kind: "",
+  },
+  {
+    label: "New customers",
+    about: ABOUT.newCustomers,
+    level: "line",
+    value: (totals) => totals.newCustomers,
+    money: false,
+    less: false,
+    kind: "new",
+  },
+  {
+    label: "Reactivated customers",
+    about: ABOUT.reactivatedCustomers,
+    level: "line",
+    value: (totals) => totals.reactivatedCustomers,
+    money: false,
+    less: false,
+    kind: "reactivation",
+  },
+  {
+    label: "Churned customers",
+    about: ABOUT.churnedCustomers,
+    level: "line",
+    value: (totals) => totals.churnedCustomers,
+    money: false,
+    less: true,
+    kind: "churned",
+  },
+  {
+    label: "Ending customers",
+    about: ABOUT.endingCustomers,
+    level: "total",
+    value: (totals) => totals.endCustomers,
+    money: false,
+    less: false,
+    kind: "",
+  },
+];
+
+/* One figure of the statement, with the link to the customers behind it,
+   or "" for a figure with no such list. */
+interface Cell {
+  month: string;
+  text: string;
+  href: string;
+}
+
+interface Row {
+  label: string;
+  about: string;
+  level: Level;
+  cells: Cell[];
+}
+
+/* The amounts are written with cents when one of them is not a whole unit,
+   so the amounts of a column add up as a person reads them. */
+function hasCents(months: MrrTotals[]): boolean {
+  return months.some((each) => {
+    return LINES.some((line) => line.money && line.value !== null && line.value(each) % 100 !== 0);
+  });
+}
+
+/* A figure as a statement writes it: what is taken away, and a net amount
+   below zero, in parentheses. Zero is written plain. */
+function figure(line: Line, value: number, cents: boolean, currency: string): string {
+  const size = Math.abs(value);
+  let text = count(size);
+
+  if (line.money) {
+    text = cents ? moneyWithCents(size, currency) : money(size, currency);
+  }
+
+  return (line.less && value > 0) || value < 0 ? `(${text})` : text;
+}
+
+/* The link from a figure to the customers of its movement: the month
+   page's own filter for the month the page shows, and the page of another
+   month with the same filter. A row of no single movement, a zero and an
+   app that passes no link to another month have none. */
+function hrefOf(
+  line: Line,
+  value: number,
+  each: string,
+  month: string,
+  monthLink: ((month: string) => string) | null,
+): string {
+  if (line.kind === "" || value === 0) {
+    return "";
+  }
+
+  if (each === month) {
+    return `?kind=${line.kind}`;
+  }
+
+  return monthLink === null ? "" : `${monthLink(each)}?kind=${line.kind}`;
+}
+
+function rows(
+  months: MrrTotals[],
+  month: string,
+  currency: string,
+  monthLink: ((month: string) => string) | null,
+): Row[] {
+  const cents = hasCents(months);
+
+  return LINES.map((line) => {
+    return {
+      label: line.label,
+      about: line.about,
+      level: line.level,
+      cells: months.map((each) => {
+        const value = line.value === null ? null : line.value(each);
+
+        return {
+          month: each.month,
+          text: value === null ? "" : figure(line, value, cents, currency),
+          href: value === null ? "" : hrefOf(line, value, each.month, month, monthLink),
+        };
+      }),
+    };
+  });
+}
+
+/* How wide a character of a figure is at most, as a part of the size of
+   the type: a digit of a heavy total in the widest of the themes' faces. */
+const FIGURE_CHARACTER = 0.6;
+
+/* Every column of figures is as wide as the longest figure or month name
+   in the table, with one character to spare. The width is in ems, so it
+   follows the size of the table's own type. */
+function figureWidth(found: Row[], months: MrrTotals[]): string {
+  let longest = 0;
+
+  for (const each of months) {
+    longest = Math.max(longest, monthName(each.month).length);
+  }
+
+  for (const row of found) {
+    for (const cell of row.cells) {
+      longest = Math.max(longest, cell.text.length);
+    }
+  }
+
+  return `--metrics-saas-statement-figure: ${((longest + 1) * FIGURE_CHARACTER).toFixed(1)}em`;
+}
+
+/* The statement opens at its newest month: the last column is read first,
+   and the months before it are one scroll back. The table is wider once
+   the page's styles and fonts are in, so the frame is scrolled to its end
+   again on the next frame and when the fonts have loaded, unless a person
+   has scrolled it since. */
+function showNewest(table: HTMLElement): void {
+  const frame = table.parentElement;
+
+  if (!frame) {
+    return;
+  }
+
+  let placed = frame.scrollLeft;
+
+  const toEnd = () => {
+    if (frame.scrollLeft === placed) {
+      frame.scrollLeft = frame.scrollWidth;
+      placed = frame.scrollLeft;
+    }
+  };
+
+  toEnd();
+  requestAnimationFrame(toEnd);
+  document.fonts.ready.then(toEnd);
+}
+
+function columnClass(each: string, month: string): string {
+  return each === month ? "metrics-saas-statement-current" : "";
+}
+
+/**
+ * The movement of MRR as a statement, with a column for each month, the
+ * oldest first: starting MRR, what was added and what was taken away, net
+ * new MRR and ending MRR, then the same for the count of customers. months
+ * is what statementOf returns, or mrrByMonth().map(totalsOf). month is the
+ * month the page is about, whose column is set apart, or "" for none.
+ *
+ * Each row's name has an info button with what the row counts. monthLink
+ * returns the address of the app's month page for a month: with it the
+ * name of every other month links to its page, and a movement's figure to
+ * that page filtered to the movement. The names of the rows stay in view
+ * while the months scroll under them. A statement that does not add up
+ * says so over the table.
+ */
+<MovementStatement (
+  months: MrrTotals[],
+  month: string = "",
+  currency: string = "USD",
+  monthLink: ((month: string) => string) | null = null,
+  label: string = "MRR movement",
+)>
+  <div class="metrics-saas-statement-frame stack is-md">
+    <Alert
+      e:if={!months.every(statementSums)}
+      variant="danger"
+      title="This statement does not add up."
+      description="Starting MRR plus net new MRR of a month is not its ending MRR."
+    />
+
+    <Table {label} class="metrics-saas-statement" style={figureWidth(rows(months, month, currency, monthLink), months)}>
+      <table oninsert={(e) => showNewest(e.target as HTMLElement)}>
+        <thead>
+          <tr>
+            <TableHead class="metrics-saas-statement-label">
+              <span class="sr-only">{label}</span>
+            </TableHead>
+            <TableHead e:for={each of months} align="end" class={columnClass(each.month, month)}>
+              <a
+                e:if={monthLink !== null && each.month !== month}
+                class="metrics-saas-statement-link"
+                href={monthLink?.(each.month)}
+                title={monthLong(each.month)}
+              >{monthName(each.month)}</a>
+              <span e:else title={monthLong(each.month)}>{monthName(each.month)}</span>
+            </TableHead>
+          </tr>
+        </thead>
+        <tbody>
+          <tr e:for={row of rows(months, month, currency, monthLink)} class={`is-${row.level}`}>
+            <TableHead scope="row" class="metrics-saas-statement-label">
+              <span class="metrics-saas-statement-name">
+                <span>{row.label}</span>
+                <TooltipInfo e:if={row.about !== ""} label={`About ${row.label}`} content={row.about} />
+              </span>
+            </TableHead>
+            <TableCell e:for={cell of row.cells} align="end" class={columnClass(cell.month, month)}>
+              <a e:if={cell.href !== ""} class="metrics-saas-statement-link" href={cell.href}>{cell.text}</a>
+              <span e:else>{cell.text}</span>
+            </TableCell>
+          </tr>
+        </tbody>
+      </table>
+    </Table>
+  </div>
+</MovementStatement>

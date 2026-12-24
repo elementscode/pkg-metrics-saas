@@ -11,14 +11,17 @@ import {
   mrrByMonthOf,
   mrrMovementsOf,
   mrrOf,
+  netNewMrrOf,
   netRevenueRetentionOf,
   overviewOf,
   payingCustomersOf,
   revenueChurnRateOf,
+  statementOf,
+  statementSums,
   trialsDecidedOf,
   trialsOf,
 } from "./metrics";
-import { MetricChange, MetricStatus, MetricSubscription } from "./models";
+import { MetricChange, MetricStatus, MetricSubscription, MrrTotals } from "./models";
 
 /**
  * Eleven subscriptions of ten customers over the first six months of 2026.
@@ -385,4 +388,52 @@ test("there is no detail for text that is not a month, a month to come, or one b
   equal(monthDetailOf(history, "2026-07", "2026-06-30"), null);
   equal(monthDetailOf(history, "2025-12", "2026-06-30"), null);
   equal(monthDetailOf(historyOf({ subscriptions: [], changes: [] }), "2026-03", "2026-06-30"), null);
+});
+
+test("every month of the statement adds up, and a month starts where the month before it ended", () => {
+  const statement = statementOf(history, "2026-06", "2026-06-30");
+
+  // Twelve months are asked for and none is before the first subscription.
+  equal(statement.map((each) => each.month), MONTHS);
+
+  let previous: MrrTotals | null = null;
+
+  for (const each of statement) {
+    // Starting MRR plus net new MRR is ending MRR.
+    equal(each.startCents + netNewMrrOf(each), each.endCents);
+
+    // The starting customers plus the new and the reactivated, less the churned, are the ending customers.
+    equal(
+      each.startCustomers + each.newCustomers + each.reactivatedCustomers - each.churnedCustomers,
+      each.endCustomers,
+    );
+    equal(statementSums(each), true);
+
+    if (previous !== null) {
+      equal(each.startCents, previous.endCents);
+      equal(each.startCustomers, previous.endCustomers);
+    }
+
+    previous = each;
+  }
+
+  equal(statement.map(netNewMrrOf), [21000, 4000, 30000, 3000, 0, 6000]);
+  equal(statement.map((each) => each.endCents), [21000, 25000, 55000, 58000, 58000, 64000]);
+  equal(statement.map((each) => each.endCustomers), [3, 3, 4, 4, 5, 6]);
+});
+
+test("the statement ends with the month asked for, which stops at the as of day", () => {
+  // The three months up to April, read in the middle of April: c canceled on Apr 15.
+  const statement = statementOf(history, "2026-04", "2026-04-14", 3);
+
+  equal(statement.map((each) => each.month), ["2026-02", "2026-03", "2026-04"]);
+  equal(statement.map((each) => each.endCents), [25000, 55000, 63000]);
+  equal(statement.every(statementSums), true);
+});
+
+test("a statement whose numbers do not add up is told apart", () => {
+  const june = statementOf(history, "2026-06", "2026-06-30", 1)[0];
+
+  equal(statementSums({ ...june, endCents: june.endCents + 1 }), false);
+  equal(statementSums({ ...june, endCustomers: june.endCustomers + 1 }), false);
 });

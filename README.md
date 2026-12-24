@@ -85,8 +85,9 @@ import { Overview } from "@elements/metrics-saas/pages/overview/template";
 With `month: null` a click on a month of a chart opens nothing and the
 movements table has no button to the month.
 
-The month page lists the customers whose MRR changed in one month. Its
-wrapper page has the same two files, with `load` from
+The month page shows the movement of MRR as a statement, with a column for
+the month and for each of the eleven months before it, and lists the
+customers whose MRR changed in the month. Its wrapper page has the same two files, with `load` from
 `@elements/metrics-saas/pages/month`, the type `MonthData` and the tag
 `<Month>`. Its route line and its `links`:
 
@@ -187,16 +188,29 @@ The functions below read no hook and no clock. Each takes a `History`, which
 | `firstMonthOf(history)` | The month of the first subscription, or null. |
 | `failedPaymentsOf(history, asOf)`, `overviewOf(history, asOf)` | What `failedPayments` and `overview` return, from a `History`. |
 | `dayOf(at)`, `monthOf(day)`, `addMonths(month, count)`, `lastDayOf(month)` | Calendar arithmetic on days and months. |
+| `statementOf(history, month, asOf, months = 12)` | `MrrTotals[]`: the movements of the month and of the months before it, the oldest first, with no month before the first subscription. The ending MRR of a month is the starting MRR of the next. `STATEMENT_MONTHS` is the 12. |
+| `netNewMrrOf(totals)` | `newCents + expansionCents + reactivationCents - contractionCents - churnedCents`: the change of MRR over the month. |
+| `statementSums(totals)` | True when `startCents` plus `netNewMrrOf(totals)` is `endCents`, and `startCustomers + newCustomers + reactivatedCustomers - churnedCustomers` is `endCustomers`. |
+
+`ABOUT` holds one or two sentences on each number of the two pages, such as
+`ABOUT.mrr` and `ABOUT.churnedMrr`. The pages show each sentence behind the
+info button of the number's card or row, and an app's own page passes one to
+the `info` attribute of a `StatCard` of `@elements/ui`.
 
 | Template | Import | Attributes |
 |---|---|---|
+| `<MovementStatement>` | `@elements/metrics-saas/templates/movement-statement` | `months`, `month?`, `currency?`, `monthLink?`, `label?` |
 | `<MrrChart>` | `@elements/metrics-saas/templates/mrr-chart` | `months`, `currency?`, `onMonth?` |
 | `<MovementsChart>` | `@elements/metrics-saas/templates/movements-chart` | `months`, `currency?`, `onMonth?` |
 | `<CustomersChart>` | `@elements/metrics-saas/templates/customers-chart` | `months`, `onMonth?` |
 
 `months` is `MrrTotals[]`, which `mrrByMonth().map(totalsOf)` returns.
 `onMonth: (month: string) => unknown` is called with the month a person
-clicks.
+clicks. `<MovementStatement>` takes the same `months`, or the result of
+`statementOf`. `month` is the month whose column is set apart.
+`monthLink: (month: string) => string` returns the address of the app's
+month page, and with it each month's name and each movement's figure is a
+link.
 
 ## Hooks
 

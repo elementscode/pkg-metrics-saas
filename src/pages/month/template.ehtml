@@ -1,10 +1,9 @@
-import "./style.css";
 import type { MonthData, MonthLinks } from "./index";
 import { Badge } from "@elements/ui/badge";
 import { Button, ButtonLink } from "@elements/ui/button";
+import { Card, CardContent } from "@elements/ui/card";
 import { NativeSelect } from "@elements/ui/native-select";
 import { PageHeader } from "@elements/ui/page-header";
-import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
 import { ToolbarForm } from "@elements/ui/toolbar";
@@ -19,6 +18,7 @@ import {
   percent,
   plansHeld,
 } from "../../format";
+import { MovementStatement } from "../../templates/movement-statement";
 
 /* The choices of the movement filter, in the order of the equation. */
 const KIND_OPTIONS = [
@@ -84,10 +84,12 @@ function change(data: MonthData, cents: number): string {
   return cents < 0 ? `\u2212${text}` : `+${text}`;
 }
 
-/* The label of the last card. A month that is not over has no end yet, so
-   its card names the day the numbers are read on. */
-function endLabel(data: MonthData): string {
-  return data.current ? `= ${monthDay(data.endDay)}` : "= End of month";
+/* The line under the statement's title: how its rows add up, and for a
+   month that is not over, the day its column is read on. */
+function statementNote(data: MonthData): string {
+  const sum = "Starting MRR plus net new MRR is ending MRR.";
+
+  return data.current ? `${sum} ${monthLong(data.month)} is up to ${monthDay(data.endDay)}.` : sum;
 }
 
 /* One of the month's rates, with a sentence that works it out with the
@@ -145,7 +147,8 @@ function rates(data: MonthData): Rate[] {
 
 /**
  * The whole content of the page of one month: where the page is and the way
- * back, the movement of MRR as an equation, one page of the customers whose
+ * back, the movement of MRR as a statement with the months before it, one
+ * page of the customers whose
  * MRR changed, with a filter by movement, and the month's trials and rates.
  * data is what the page's load function returns. links gives the address
  * of the overview page, of another month's page and of a customer's page in
@@ -168,22 +171,16 @@ function rates(data: MonthData): Rate[] {
                   href={links.month(data.nextMonth ?? "")}>{monthLong(data.nextMonth ?? "")} →</ButtonLink>
     </PageHeader>
 
-    <div class="metrics-saas-equation">
-      <StatCard size="sm" label="Start of month" value={amounts(data)(data.movements.startCents)}
-                note={people(data.movements.startCustomers)} />
-      <StatCard size="sm" label="+ New" value={amounts(data)(data.movements.newCents)}
-                note={people(data.movements.newCustomers)} />
-      <StatCard size="sm" label="+ Expansion" value={amounts(data)(data.movements.expansionCents)}
-                note={people(data.movements.expandedCustomers)} />
-      <StatCard size="sm" label="+ Reactivation" value={amounts(data)(data.movements.reactivationCents)}
-                note={people(data.movements.reactivatedCustomers)} />
-      <StatCard size="sm" label={"\u2212 Contraction"} value={amounts(data)(data.movements.contractionCents)}
-                note={people(data.movements.contractedCustomers)} />
-      <StatCard size="sm" label={"\u2212 Churned"} value={amounts(data)(data.movements.churnedCents)}
-                note={people(data.movements.churnedCustomers)} />
-      <StatCard size="sm" label={endLabel(data)} value={amounts(data)(data.movements.endCents)}
-                note={people(data.movements.endCustomers)} />
-    </div>
+    <Card title="MRR movement" description={statementNote(data)}>
+      <CardContent>
+        <MovementStatement
+          months={data.statement}
+          month={data.month}
+          currency={data.currency}
+          monthLink={links.month}
+        />
+      </CardContent>
+    </Card>
 
     <TableFrame
       page={data.moved.page}

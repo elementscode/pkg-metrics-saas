@@ -1,8 +1,10 @@
 export { authorize, configure, metricsSaasOptions, MetricsSaasHooks, MetricsSaasOptions } from "./configure";
 export * from "./models";
 export {
+  ABOUT,
   History,
   PAGE_SIZE,
+  STATEMENT_MONTHS,
   addMonths,
   arpuOf,
   customerChurnRateOf,
@@ -19,11 +21,14 @@ export {
   mrrByMonthOf,
   mrrMovementsOf,
   mrrOf,
+  netNewMrrOf,
   netRevenueRetentionOf,
   overviewOf,
   pageOf,
   payingCustomersOf,
   revenueChurnRateOf,
+  statementOf,
+  statementSums,
   totalsOf,
   trialsDecidedOf,
   trialsOf,

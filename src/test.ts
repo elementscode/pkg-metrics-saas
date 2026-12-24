@@ -267,12 +267,33 @@ test("metrics-saas", () => {
     equal(page.includes("Team plan, $250 a month \u00d7 2"), true);
     equal(page.includes("2 customers"), true);
 
+    // The statement has a column for each month from the first subscription
+    // to March, and each column adds up.
+    equal(data.statement.map((each) => each.month), ["2025-11", "2025-12", "2026-01", "2026-02", "2026-03"]);
+    equal(data.statement.map((each) => each.endCents), [25000, 25000, 25000, 25000, 100000]);
+    equal(page.includes("This statement does not add up."), false);
+    equal(page.includes("Ending MRR"), true);
+
+    // A figure of March's own column filters the table of this page.
+    equal(hrefsOf(page).includes("?kind=new"), true);
+
     // Every link to another page comes from the app's links: the way back,
-    // the month before, the month after and each customer.
+    // the month before, the month after, each earlier month of the
+    // statement, November's new MRR and new customers, and each customer.
+    const statementLinks = [
+      "/numbers/of/2025-11",
+      "/numbers/of/2025-12",
+      "/numbers/of/2026-01",
+      "/numbers/of/2026-02",
+      "/numbers/of/2025-11?kind=new",
+      "/numbers/of/2025-11?kind=new",
+    ];
+
     equal(appLinks(page), [
       "/numbers",
       "/numbers/of/2026-02",
       "/numbers/of/2026-04",
+      ...statementLinks,
       "/people/third",
       "/people/second",
     ]);
@@ -284,7 +305,7 @@ test("metrics-saas", () => {
     // With no link to a customer's page each name is written with no link.
     const plain = new MonthPage({ data, links: { ...MONTH_LINKS, customer: null } }).toHtml();
 
-    equal(appLinks(plain), ["/numbers", "/numbers/of/2026-02", "/numbers/of/2026-04"]);
+    equal(appLinks(plain), ["/numbers", "/numbers/of/2026-02", "/numbers/of/2026-04", ...statementLinks]);
     equal(plain.includes("<span>third</span>"), true);
     equal(plain.includes("<span>second</span>"), true);
   });
@@ -323,7 +344,7 @@ test("metrics-saas", () => {
 
     equal([left.kind, left.moved.total, left.moved.page], ["churned", 0, 1]);
 
-    // The equation is of the whole month, whatever the table is filtered to.
+    // The statement is of every customer of the month, whatever the table is filtered to.
     equal(left.movements.newCents, 25000);
     equal(new MonthPage({ data: left, links: MONTH_LINKS }).toHtml().includes("No customer had this movement this month."), true);
 

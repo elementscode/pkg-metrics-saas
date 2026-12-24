@@ -44,6 +44,53 @@ import {
  * so. failedPaymentsOf lists it as revenue at risk.
  */
 
+/**
+ * What each number of the pages is, in a sentence or two, as the functions
+ * below work it out. A page shows the sentence behind the info button of
+ * the number's card or of its row. A sentence changes with its function.
+ * "Paying" is MRR above zero.
+ */
+export const ABOUT = {
+  mrr: "Monthly recurring revenue: the sum of the recurring revenue per month of every subscription today. The change is against the last day of last month.",
+  arr: "Annual recurring revenue: today's MRR times 12.",
+  payingCustomers:
+    "The customers whose subscriptions add more than zero to MRR today. A customer with two subscriptions counts once.",
+  arpu: "Average revenue per customer: today's MRR divided by the number of paying customers.",
+  netRevenueRetention:
+    "This month so far: today's MRR from the customers who were paying on the last day of last month, divided by their MRR on that day. New and reactivated customers are left out.",
+  customerChurnRate:
+    "This month so far: the customers who were paying on the last day of last month and pay nothing today, divided by the customers who were paying on that day.",
+  trialConversionRate:
+    "Of the trials that ended this month, the share whose subscription became active. A trial that is still running is not counted.",
+  revenueAtRisk:
+    "The MRR of the subscriptions that are past due now. A subscription is past due when its latest payment failed and is being tried again.",
+  movements:
+    "Each month compares every customer's MRR on the last day of the month before with their MRR at the end of the month. A customer is in one movement at most.",
+  startingMrr: "MRR on the last day of the month before.",
+  newMrr:
+    "The MRR at the end of the month of the customers who paid nothing at the end of the month before and first paid in this month.",
+  expansionMrr:
+    "Customers who paid at the end of the month before and pay more at the end of this month. The rise in their MRR counts.",
+  reactivationMrr:
+    "The MRR at the end of the month of the customers who paid nothing at the end of the month before and had paid in an earlier month.",
+  contractionMrr:
+    "Customers who paid at the end of the month before and pay less, but more than zero, at the end of this month. The fall in their MRR counts.",
+  churnedMrr:
+    "Customers who paid at the end of the month before and pay nothing at the end of this month. Their MRR at the end of the month before counts.",
+  netNewMrr:
+    "New, expansion and reactivation, less contraction and churned. Net new MRR is the change in MRR over the month.",
+  endingMrr: "MRR on the last day of the month. For the month that is not over, MRR today.",
+  startingCustomers: "The customers who were paying on the last day of the month before.",
+  newCustomers:
+    "The customers who paid nothing at the end of the month before, pay at the end of this month and first paid in this month.",
+  reactivatedCustomers:
+    "The customers who paid nothing at the end of the month before, pay at the end of this month and had paid in an earlier month.",
+  churnedCustomers:
+    "The customers who paid at the end of the month before and pay nothing at the end of this month.",
+  endingCustomers:
+    "The customers who are paying on the last day of the month. For the month that is not over, the customers paying today.",
+};
+
 /* One row of a subscription's history: from this day on it adds this much,
    for this plan, with this status. */
 interface Step {
@@ -534,6 +581,63 @@ export function mrrByMonthOf(history: History, months: number, asOf: Day): MrrMo
   }
 
   return series;
+}
+
+/** How many months the statement of the month page shows at most. */
+export const STATEMENT_MONTHS = 12;
+
+/**
+ * The movements of a month and of the months before it, the oldest first,
+ * for the statement of the month page: STATEMENT_MONTHS months unless
+ * months says otherwise, and no month before the month of the first
+ * subscription. The month of asOf stops at asOf. Each month starts from the
+ * last day of the month before, so the ending MRR of a month is the
+ * starting MRR of the next.
+ */
+export function statementOf(
+  history: History,
+  month: Month,
+  asOf: Day,
+  months: number = STATEMENT_MONTHS,
+): MrrTotals[] {
+  const first = firstMonthOf(history);
+  const series: MrrTotals[] = [];
+
+  for (let back = months - 1; back >= 0; back--) {
+    const each = addMonths(month, -back);
+
+    if (first !== null && each >= first) {
+      series.push(totalsOf(mrrMovementsOf(history, each, asOf)));
+    }
+  }
+
+  return series;
+}
+
+/**
+ * Net new MRR of a month, in cents: new, expansion and reactivation, less
+ * contraction and churned. It is the change in MRR over the month.
+ */
+export function netNewMrrOf(totals: MrrTotals): number {
+  return (
+    totals.newCents +
+    totals.expansionCents +
+    totals.reactivationCents -
+    totals.contractionCents -
+    totals.churnedCents
+  );
+}
+
+/**
+ * True when a month's statement adds up: starting MRR plus net new MRR is
+ * ending MRR, and the starting customers plus the new and the reactivated,
+ * less the churned, are the ending customers.
+ */
+export function statementSums(totals: MrrTotals): boolean {
+  const customers =
+    totals.startCustomers + totals.newCustomers + totals.reactivatedCustomers - totals.churnedCustomers;
+
+  return totals.startCents + netNewMrrOf(totals) === totals.endCents && customers === totals.endCustomers;
 }
 
 /**

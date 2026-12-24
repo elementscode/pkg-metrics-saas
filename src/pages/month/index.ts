@@ -1,7 +1,7 @@
 import { NotFoundError, Request, Response } from "@elements/app";
 import { authorize } from "../../configure";
 import { monthLong } from "../../format";
-import { monthDetailOf, movementKindOf, movementPageOf, totalsOf } from "../../metrics";
+import { monthDetailOf, movementKindOf, movementPageOf, statementOf, totalsOf } from "../../metrics";
 import { CustomerMovement, MetricsSaasAction, MonthDetail, MovementKind, MrrTotals, Paged } from "../../models";
 import { loadHistory, today } from "../../services";
 
@@ -12,6 +12,12 @@ export interface MonthData extends Omit<MonthDetail, "movements"> {
 
   /** The month's movements. */
   movements: MrrTotals;
+
+  /**
+   * The movements of the month and of the months before it, the oldest
+   * first: the columns of the statement. The last one is this month.
+   */
+  statement: MrrTotals[];
 
   /** The movement the table is filtered to, or "" for every movement. */
   kind: MovementKind | "";
@@ -37,8 +43,8 @@ export interface MonthLinks {
 
 /**
  * Loads the page of one month: what moved MRR in the month named by
- * req.params.month ("2026-08"), customer by customer, the trials decided in
- * it and its rates. The app's route for it has a `:month` segment. The
+ * req.params.month ("2026-08"), as a statement beside the months before it
+ * and customer by customer, the trials decided in it and its rates. The app's route for it has a `:month` segment. The
  * subscriptions and their history are read once.
  *
  * The table shows one page of the customers. The query string names the
@@ -55,7 +61,9 @@ export default function load(req: Request, res: Response): MonthData {
   authorize(MetricsSaasAction.Read);
 
   const month = String(req.params?.month ?? "");
-  const detail = monthDetailOf(loadHistory(), month, today());
+  const asOf = today();
+  const history = loadHistory();
+  const detail = monthDetailOf(history, month, asOf);
 
   if (detail === null) {
     throw new NotFoundError(`There are no metrics for the month "${month}".`);
@@ -67,6 +75,7 @@ export default function load(req: Request, res: Response): MonthData {
     ...detail,
     title: monthLong(detail.month),
     movements: totalsOf(detail.movements),
+    statement: statementOf(history, detail.month, asOf),
     kind: kind ?? "",
     moved: movementPageOf(detail.movements, Number(req.query?.page) || 1, kind),
   };

@@ -11,6 +11,13 @@
     align-items: start;
   }
 
+  /* A card's title with its info button after it, on one line. */
+  .metrics-saas-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+  }
+
   /* Every chart on the page opens a month on a click. */
   .metrics-saas .chart {
     cursor: pointer;
