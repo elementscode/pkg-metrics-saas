@@ -39,7 +39,9 @@ metricsSaas.configure({}, {
 ```
 
 The pages refuse every request without `authorize`, and throw an `Error` that
-names the hook without `subscriptions` or `subscriptionChanges`.
+names the hook without `subscriptions` or `subscriptionChanges`. With
+`() => []` every number on the pages is zero. The package stores nothing: it
+calls both hooks on each page load and computes every number from their rows.
 
 ### Routes
 
@@ -147,20 +149,54 @@ The saas scaffold shows this package in a full app:
 `apps/saas/setup/packages.ts` and
 `apps/saas/app/pages/metrics-month/template.ehtml`.
 
-## Enums
+## Exports
 
-| Enum | Members |
+Each function is exported from `@elements/metrics-saas`, and each type and
+enum also from `@elements/metrics-saas/models`. The first five functions
+have the `@server` build tag and call the hooks. A day left out is today.
+
+| Function | Returns |
 |---|---|
-| `MetricStatus` | `Trialing = "trialing"`, `Active = "active"`, `PastDue = "pastDue"`. The statuses the package compares a row's `status` with. A row with any other status is a subscription that is not running. |
-| `MetricsSaasAction` | `Read` |
+| `loadHistory()` | `History`. Calls each of the two hooks once and arranges the rows for the functions that take a `History`. |
+| `mrrByMonth(months = 12, asOf?)` | `MrrMovements[]`: the movements of each of the last months, the oldest first. |
+| `failedPayments(asOf?)` | `FailedPayments` (`{ asOf, atRiskCents, subscriptions }`): the subscriptions whose status is `pastDue` now, each `{ subscriptionId, customerId, customerName, customerEmail, monthlyCents }`, and `atRiskCents`, the sum. The package reads no payment, so a payment that failed is known only from the `pastDue` status of its subscription. |
+| `overview(asOf?)` | `Overview`: one `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. |
+| `today()` | Today as a UTC day. |
 
-## Configuration
+The functions below read no hook and no clock. Each takes a `History`, which
+`historyOf({ subscriptions, changes, currency?, readAt? })` builds from rows.
 
-`configure(opts?: MetricsSaasOptions, hooks?: MetricsSaasHooks): void`
+| Function | Returns |
+|---|---|
+| `mrrOf(history, asOf)` | MRR when the day ends. From the day of `readAt` on, the MRR of a subscription is the `recurringCents` of its row from `subscriptions`. On an earlier day it is the `recurringCents` of the subscription's last row of history on or before that day. A `pastDue` subscription counts. |
+| `payingCustomersOf(history, asOf)` | The count of customers whose MRR is above zero on the day. |
+| `mrrMovementsOf(history, month, asOf?)` | `MrrMovements`: the change of MRR in the month, in five groups. Each customer's MRR on the last day of the month before is compared with the customer's MRR on the last day of the month, or on `asOf` when that day comes first. `new`: zero before, and the customer never paid before the month. `reactivation`: zero before, and the customer paid in an earlier month. `churned`: zero after. `expansion` and `contraction`: above zero both times, higher or lower after. `endCents = startCents + newCents + expansionCents + reactivationCents - contractionCents - churnedCents`. The other members are `month`, a count of customers for each amount (`startCustomers`, `endCustomers`, `newCustomers`, `expandedCustomers`, `reactivatedCustomers`, `contractedCustomers`, `churnedCustomers`) and `customers`: every customer whose MRR changed, the largest change first, each a `CustomerMovement` (`{ customerId, customerName, customerEmail, kind, startCents, endCents, changeCents, before, after }`), where `before` and `after` are the plans the customer paid for, each `{ productName, amountCents, interval, quantity }`. |
+| `mrrByMonthOf(history, months, asOf)` | `MrrMovements[]`, the oldest month first. |
+| `totalsOf(movements)` | `MrrTotals`: the numbers of a month's movements without `customers`, for a chart. |
+| `movementPageOf(movements, page, kind?)` | `Paged<CustomerMovement>` (`{ rows, total, page, pageSize }`): one page of 25 of a month's `customers`, all of them or those of one `MovementKind`. A page past the last page is the last page. |
+| `movementKindOf(value)` | The `MovementKind` a query value names, or undefined. |
+| `pageOf(rows, page, pageSize?)` | `Paged<T>`: one page of a list that is already in order. |
+| `customerChurnRateOf(history, month, asOf?)` | The customers who paid at the start of the month and pay nothing at the end, divided by the customers who paid at the start. 0 when no customer paid at the start. |
+| `revenueChurnRateOf(history, month, asOf?)` | Churned MRR plus contraction MRR, divided by MRR at the start of the month. 0 when MRR at the start is 0. |
+| `netRevenueRetentionOf(history, month, asOf?)` | `(start + expansion - contraction - churned) / start`. Null when MRR at the start is 0. |
+| `arpuOf(history, asOf)` | MRR divided by the paying customers on the day, rounded to a cent. 0 with no paying customer. |
+| `ltvOf(history, asOf)` | `arpuOf` on `asOf` divided by the average `customerChurnRateOf` of the six calendar months before the month of `asOf`. Null when that average is 0. |
+| `trialsOf(history, month, asOf)` | `Trials`. A subscription had a trial when its `trialEndsAt` is set. `started`: the trials whose `startedAt` is in the month. `decided`, `converted` and `conversionRate`: the result of `trialsDecidedOf`. `active`: the subscriptions whose status is `trialing` now. |
+| `trialsDecidedOf(history, month, asOf)` | `TrialsDecided`: the trials whose outcome became known in the month, up to `asOf`. A trial is decided on the day of `trialEndsAt`, or on the day the subscription ended when that came first. A decided trial converted when a row of its history has the status `active` on or before `asOf`, or the subscription has that status now. `conversionRate` is `converted / decided`, and null when no trial was decided. |
+| `monthDetailOf(history, month, asOf)` | `MonthDetail`: the month's `MrrMovements`, its `TrialsDecided`, its three rates, `previousMonth` and `nextMonth`. Null for text that is not a month, a month after the month of `asOf`, and a month before the first subscription. |
+| `firstMonthOf(history)` | The month of the first subscription, or null. |
+| `failedPaymentsOf(history, asOf)`, `overviewOf(history, asOf)` | What `failedPayments` and `overview` return, from a `History`. |
+| `dayOf(at)`, `monthOf(day)`, `addMonths(month, count)`, `lastDayOf(month)` | Calendar arithmetic on days and months. |
 
-| Option | Type | Default | Meaning |
-|---|---|---|---|
-| `currency` | `string` | `"USD"` | The currency every amount is written in. A row whose `currency` is another one adds nothing to MRR. |
+| Template | Import | Attributes |
+|---|---|---|
+| `<MrrChart>` | `@elements/metrics-saas/templates/mrr-chart` | `months`, `currency?`, `onMonth?` |
+| `<MovementsChart>` | `@elements/metrics-saas/templates/movements-chart` | `months`, `currency?`, `onMonth?` |
+| `<CustomersChart>` | `@elements/metrics-saas/templates/customers-chart` | `months`, `onMonth?` |
+
+`months` is `MrrTotals[]`, which `mrrByMonth().map(totalsOf)` returns.
+`onMonth: (month: string) => unknown` is called with the month a person
+clicks.
 
 ## Hooks
 
@@ -208,61 +244,6 @@ The pages write `productName`, `amountCents`, `interval` and `quantity` as
 the customer's plan, such as "Team plan, $99 a month × 3". No number is
 computed from them.
 
-## Permissions
-
-| `MetricsSaasAction` | Functions that pass it |
-|---|---|
-| `Read` | The `load` function of each page. The functions under "Exports" do not call `authorize`. |
-
-## Exports
-
-Each function is exported from `@elements/metrics-saas`, and each type and
-enum also from `@elements/metrics-saas/models`. The first five functions
-have the `@server` build tag and call the hooks. A day left out is today.
-
-| Function | Returns |
-|---|---|
-| `loadHistory()` | `History`. Calls each of the two hooks once and arranges the rows for the functions that take a `History`. |
-| `mrrByMonth(months = 12, asOf?)` | `MrrMovements[]`: the movements of each of the last months, the oldest first. |
-| `failedPayments(asOf?)` | `FailedPayments`: the subscriptions whose status is `pastDue` now, each with its MRR, and `atRiskCents`, the sum. |
-| `overview(asOf?)` | `Overview`: one `Stat` (`{ value, previous, change }`) for each of `mrr`, `arr`, `payingCustomers`, `arpu`, `ltv`, `netRevenueRetention`, `customerChurnRate`, `revenueChurnRate`, `trialConversionRate` and `revenueAtRisk`. A money or count `Stat` is taken on `asOf` and compared with the last day of the month before. A rate `Stat` is the month of `asOf` up to `asOf`, compared with the month before. |
-| `today()` | Today as a UTC day. |
-
-The functions below read no hook and no clock. Each takes a `History`, which
-`historyOf({ subscriptions, changes, currency?, readAt? })` builds from rows.
-
-| Function | Returns |
-|---|---|
-| `mrrOf(history, asOf)` | MRR when the day ends. From the day of `readAt` on, the MRR of a subscription is the `recurringCents` of its row from `subscriptions`. On an earlier day it is the `recurringCents` of the subscription's last row of history on or before that day. A `pastDue` subscription counts. |
-| `payingCustomersOf(history, asOf)` | The count of customers whose MRR is above zero on the day. |
-| `mrrMovementsOf(history, month, asOf?)` | `MrrMovements`: the change of MRR in the month, in five groups. Each customer's MRR on the last day of the month before is compared with the customer's MRR on the last day of the month, or on `asOf` when that day comes first. `new`: zero before, and the customer never paid before the month. `reactivation`: zero before, and the customer paid in an earlier month. `churned`: zero after. `expansion` and `contraction`: above zero both times, higher or lower after. `endCents = startCents + newCents + expansionCents + reactivationCents - contractionCents - churnedCents`. `customers` lists every customer whose MRR changed, the largest change first, each with `before` and `after`, the plans the customer paid for. |
-| `mrrByMonthOf(history, months, asOf)` | `MrrMovements[]`, the oldest month first. |
-| `totalsOf(movements)` | `MrrTotals`: the numbers of a month's movements without `customers`, for a chart. |
-| `movementPageOf(movements, page, kind?)` | `Paged<CustomerMovement>`: one page of 25 of a month's `customers`, all of them or those of one `MovementKind`. A page past the last page is the last page. |
-| `movementKindOf(value)` | The `MovementKind` a query value names, or undefined. |
-| `pageOf(rows, page, pageSize?)` | `Paged<T>`: one page of a list that is already in order. |
-| `customerChurnRateOf(history, month, asOf?)` | The customers who paid at the start of the month and pay nothing at the end, divided by the customers who paid at the start. 0 when no customer paid at the start. |
-| `revenueChurnRateOf(history, month, asOf?)` | Churned MRR plus contraction MRR, divided by MRR at the start of the month. 0 when MRR at the start is 0. |
-| `netRevenueRetentionOf(history, month, asOf?)` | `(start + expansion - contraction - churned) / start`. Null when MRR at the start is 0. |
-| `arpuOf(history, asOf)` | MRR divided by the paying customers on the day, rounded to a cent. 0 with no paying customer. |
-| `ltvOf(history, asOf)` | `arpuOf` on `asOf` divided by the average `customerChurnRateOf` of the six calendar months before the month of `asOf`. Null when that average is 0. |
-| `trialsOf(history, month, asOf)` | `Trials`. A subscription had a trial when its `trialEndsAt` is set. `started`: the trials whose `startedAt` is in the month. `decided`, `converted` and `conversionRate`: the result of `trialsDecidedOf`. `active`: the subscriptions whose status is `trialing` now. |
-| `trialsDecidedOf(history, month, asOf)` | `TrialsDecided`: the trials whose outcome became known in the month, up to `asOf`. A trial is decided on the day of `trialEndsAt`, or on the day the subscription ended when that came first. A decided trial converted when a row of its history has the status `active` on or before `asOf`, or the subscription has that status now. `conversionRate` is `converted / decided`, and null when no trial was decided. |
-| `monthDetailOf(history, month, asOf)` | `MonthDetail`: the month's `MrrMovements`, its `TrialsDecided`, its three rates, `previousMonth` and `nextMonth`. Null for text that is not a month, a month after the month of `asOf`, and a month before the first subscription. |
-| `firstMonthOf(history)` | The month of the first subscription, or null. |
-| `failedPaymentsOf(history, asOf)`, `overviewOf(history, asOf)` | What `failedPayments` and `overview` return, from a `History`. |
-| `dayOf(at)`, `monthOf(day)`, `addMonths(month, count)`, `lastDayOf(month)` | Calendar arithmetic on days and months. |
-
-| Template | Import | Attributes |
-|---|---|---|
-| `<MrrChart>` | `@elements/metrics-saas/templates/mrr-chart` | `months`, `currency?`, `onMonth?` |
-| `<MovementsChart>` | `@elements/metrics-saas/templates/movements-chart` | `months`, `currency?`, `onMonth?` |
-| `<CustomersChart>` | `@elements/metrics-saas/templates/customers-chart` | `months`, `onMonth?` |
-
-`months` is `MrrTotals[]`, which `mrrByMonth().map(totalsOf)` returns.
-`onMonth: (month: string) => unknown` is called with the month a person
-clicks.
-
 ## Pages
 
 | Folder | Tag | Data type | Links type | `load` checks |
@@ -293,6 +274,27 @@ has one table of the customers whose MRR changed (`?page=`), with a filter by
 movement (`?kind=`, one of `new`, `expansion`, `reactivation`, `contraction`
 and `churned`), and a table that works out the month's trial conversion,
 customer churn, revenue churn and net revenue retention.
+
+## Configuration
+
+`configure(opts?: MetricsSaasOptions, hooks?: MetricsSaasHooks): void`
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `currency` | `string` | `"USD"` | The currency every amount is written in. A row whose `currency` is another one adds nothing to MRR. |
+
+## Permissions
+
+| `MetricsSaasAction` | Functions that pass it |
+|---|---|
+| `Read` | The `load` function of each page. The functions under "Exports" do not call `authorize`. |
+
+## Enums
+
+| Enum | Members |
+|---|---|
+| `MetricStatus` | `Trialing = "trialing"`, `Active = "active"`, `PastDue = "pastDue"`. The statuses the package compares a row's `status` with. A row with any other status is a subscription that is not running. |
+| `MetricsSaasAction` | `Read` |
 
 ## Tests
 
