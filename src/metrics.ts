@@ -48,47 +48,54 @@ import {
  * What each number of the pages is, in a sentence or two, as the functions
  * below work it out. A page shows the sentence behind the info button of
  * the number's card or of its row. A sentence changes with its function.
- * "Paying" is MRR above zero.
+ *
+ * Each sentence can be read alone, because a person opens one at a time:
+ * none explains a term with the term itself or with an abbreviation. What
+ * a subscription "pays per month" is its recurringCents, and a customer
+ * "pays" when their subscriptions pay more than zero per month. A movement
+ * says what the customer did first, then what is counted.
  */
 export const ABOUT = {
-  mrr: "Monthly recurring revenue: the sum of the recurring revenue per month of every subscription today. The change is against the last day of last month.",
-  arr: "Annual recurring revenue: today's MRR times 12.",
+  mrr: "Monthly recurring revenue: what every subscription pays per month today, added up. The change is against the last day of last month.",
+  arr: "Annual recurring revenue: what every subscription pays per month today, added up and multiplied by 12.",
   payingCustomers:
-    "The customers whose subscriptions add more than zero to MRR today. A customer with two subscriptions counts once.",
-  arpu: "Average revenue per customer: today's MRR divided by the number of paying customers.",
+    "The customers whose subscriptions pay more than zero per month today. A customer with two subscriptions counts once.",
+  arpu: "Average revenue per customer: what every subscription pays per month today, added up and divided by the number of customers who pay.",
   netRevenueRetention:
-    "This month so far: today's MRR from the customers who were paying on the last day of last month, divided by their MRR on that day. New and reactivated customers are left out.",
-  customerChurnRate:
-    "This month so far: the customers who were paying on the last day of last month and pay nothing today, divided by the customers who were paying on that day.",
+    "What the customers who paid on the last day of last month pay per month today, divided by what they paid per month on that day. New and reactivated customers are left out.",
+  customerChurnRate: "Of the customers who paid on the last day of last month, the share who pay nothing today.",
   trialConversionRate:
     "Of the trials that ended this month, the share whose subscription became active. A trial that is still running is not counted.",
   revenueAtRisk:
-    "The MRR of the subscriptions that are past due now. A subscription is past due when its latest payment failed and is being tried again.",
+    "What the past due subscriptions pay per month, added up. A subscription is past due when its latest payment failed and is being tried again.",
   movements:
-    "Each month compares every customer's MRR on the last day of the month before with their MRR at the end of the month. A customer is in one movement at most.",
-  startingMrr: "MRR on the last day of the month before.",
+    "Each month compares what each customer paid per month on the last day of the month before with what they pay at its end. A customer is in one movement at most.",
+  recurringRevenue: "Monthly recurring revenue: what every subscription pays per month, added up.",
+  startingMrr: "What every subscription paid per month on the last day of the month before, added up.",
   newMrr:
-    "The MRR at the end of the month of the customers who paid nothing at the end of the month before and first paid in this month.",
+    "Customers who started paying this month for the first time. What they pay per month at the end of the month is counted.",
   expansionMrr:
-    "Customers who paid at the end of the month before and pay more at the end of this month. The rise in their MRR counts.",
+    "Customers who paid on the last day of the month before and pay more per month at the end of this month: a higher price, more seats or another subscription. The increase is counted.",
   reactivationMrr:
-    "The MRR at the end of the month of the customers who paid nothing at the end of the month before and had paid in an earlier month.",
+    "Customers who had paid in an earlier month, paid nothing on the last day of the month before and pay again. What they pay per month at the end of the month is counted.",
   contractionMrr:
-    "Customers who paid at the end of the month before and pay less, but more than zero, at the end of this month. The fall in their MRR counts.",
+    "Customers who paid on the last day of the month before and pay less per month at the end of this month, but still pay: a lower price, fewer seats or one subscription fewer. The decrease is counted.",
   churnedMrr:
-    "Customers who paid at the end of the month before and pay nothing at the end of this month. Their MRR at the end of the month before counts.",
+    "Customers who paid on the last day of the month before and pay nothing at the end of this month: they canceled or their subscription ended. What they paid per month is counted.",
   netNewMrr:
-    "New, expansion and reactivation, less contraction and churned. Net new MRR is the change in MRR over the month.",
-  endingMrr: "MRR on the last day of the month. For the month that is not over, MRR today.",
-  startingCustomers: "The customers who were paying on the last day of the month before.",
+    "New, expansion and reactivation, less contraction and churned: the change over the month in what every subscription pays per month.",
+  endingMrr:
+    "What every subscription pays per month on the last day of the month, added up. For the month that is not over, what they pay today.",
+  customers: "A customer is counted when their subscriptions pay more than zero per month.",
+  startingCustomers: "The customers who paid on the last day of the month before.",
   newCustomers:
-    "The customers who paid nothing at the end of the month before, pay at the end of this month and first paid in this month.",
+    "The number of customers who started paying this month for the first time and pay at the end of the month.",
   reactivatedCustomers:
-    "The customers who paid nothing at the end of the month before, pay at the end of this month and had paid in an earlier month.",
+    "The number of customers who had paid in an earlier month, paid nothing on the last day of the month before and pay again at the end of this month.",
   churnedCustomers:
-    "The customers who paid at the end of the month before and pay nothing at the end of this month.",
+    "The number of customers who paid on the last day of the month before and pay nothing at the end of this month: they canceled or their subscription ended.",
   endingCustomers:
-    "The customers who are paying on the last day of the month. For the month that is not over, the customers paying today.",
+    "The customers who pay on the last day of the month. For the month that is not over, the customers who pay today.",
 };
 
 /* One row of a subscription's history: from this day on it adds this much,

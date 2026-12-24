@@ -1,0 +1,18 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* A card's title with its info button after it, on one line. */
+  .metrics-saas-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+  }
+
+  /* A click on a month of the chart opens that month, so the pointer says
+     so over the chart. */
+  .metrics-saas-movement-chart .chart {
+    cursor: pointer;
+  }
+}

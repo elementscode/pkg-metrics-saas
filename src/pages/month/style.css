@@ -1,0 +1,13 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* The statement's card is as wide as the statement, one column of
+     figures, with the card's own padding on each side. It is not stretched
+     across a wide page. */
+  .metrics-saas-month-card {
+    width: 100%;
+    max-width: calc(32rem + 2 * var(--surface-padding));
+  }
+}

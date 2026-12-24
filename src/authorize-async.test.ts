@@ -2,6 +2,7 @@ import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
 import { configure } from "./configure";
 import { MetricsSaasAction } from "./models";
 import loadMonth from "./pages/month";
+import loadMovement from "./pages/movement";
 import loadOverview from "./pages/overview";
 
 const RES = {} as Response;
@@ -57,7 +58,8 @@ test("an async authorize hook", () => {
 
     equal(((await thrown(() => loadOverview(OVERVIEW, RES))) as Error).message, REFUSED);
     equal(((await thrown(() => loadMonth(MONTH, RES))) as Error).message, REFUSED);
-    equal(asked, [MetricsSaasAction.Read, MetricsSaasAction.Read]);
+    equal(((await thrown(() => loadMovement(OVERVIEW, RES))) as Error).message, REFUSED);
+    equal(asked, [MetricsSaasAction.Read, MetricsSaasAction.Read, MetricsSaasAction.Read]);
     equal(reads, 0);
   });
 
@@ -91,6 +93,7 @@ test("an async authorize hook", () => {
 
     equal((await thrown(() => loadOverview(OVERVIEW, RES))) instanceof ForbiddenError, true);
     equal((await thrown(() => loadMonth(MONTH, RES))) instanceof ForbiddenError, true);
+    equal((await thrown(() => loadMovement(OVERVIEW, RES))) instanceof ForbiddenError, true);
     equal(reads, 0);
   });
 
@@ -104,6 +107,7 @@ test("an async authorize hook", () => {
 
     equal((await thrown(() => loadOverview(OVERVIEW, RES))) instanceof ForbiddenError, true);
     equal((await thrown(() => loadMonth(MONTH, RES))) instanceof ForbiddenError, true);
+    equal((await thrown(() => loadMovement(OVERVIEW, RES))) instanceof ForbiddenError, true);
     equal(reads, 0);
   });
 
@@ -112,5 +116,6 @@ test("an async authorize hook", () => {
 
     equal((await thrown(() => loadOverview(OVERVIEW, RES))) instanceof ForbiddenError, true);
     equal((await thrown(() => loadMonth(MONTH, RES))) instanceof ForbiddenError, true);
+    equal((await thrown(() => loadMovement(OVERVIEW, RES))) instanceof ForbiddenError, true);
   });
 });

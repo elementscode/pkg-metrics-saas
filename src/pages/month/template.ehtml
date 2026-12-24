@@ -1,3 +1,4 @@
+import "./style.css";
 import type { MonthData, MonthLinks } from "./index";
 import { Badge } from "@elements/ui/badge";
 import { Button, ButtonLink } from "@elements/ui/button";
@@ -18,7 +19,7 @@ import {
   percent,
   plansHeld,
 } from "../../format";
-import { MovementStatement } from "../../templates/movement-statement";
+import { MonthStatement } from "../../templates/month-statement";
 
 /* The choices of the movement filter, in the order of the equation. */
 const KIND_OPTIONS = [
@@ -147,12 +148,14 @@ function rates(data: MonthData): Rate[] {
 
 /**
  * The whole content of the page of one month: where the page is and the way
- * back, the movement of MRR as a statement with the months before it, one
- * page of the customers whose
- * MRR changed, with a filter by movement, and the month's trials and rates.
- * data is what the page's load function returns. links gives the address
- * of the overview page, of another month's page and of a customer's page in
- * the app. With links.customer null a customer's name is text with no link.
+ * back, the month before and the month after, the movement of MRR in the
+ * month as a statement, one page of the customers whose MRR changed, with
+ * a filter by movement, and the month's trials and rates. data is what the
+ * page's load function returns. links gives the address of the overview
+ * page, of another month's page, of the movement page and of a customer's
+ * page in the app. With links.movement null the statement has no button to
+ * the statement of every month, and with links.customer null a customer's
+ * name is text with no link.
  */
 <Month (
   data: MonthData,
@@ -171,14 +174,11 @@ function rates(data: MonthData): Rate[] {
                   href={links.month(data.nextMonth ?? "")}>{monthLong(data.nextMonth ?? "")} →</ButtonLink>
     </PageHeader>
 
-    <Card title="MRR movement" description={statementNote(data)}>
+    <Card class="metrics-saas-month-card" title="MRR movement" description={statementNote(data)}>
+      <ButtonLink e:if={links.movement !== null} slot="action" variant="outline" size="sm"
+                  href={links.movement ?? ""}>All months</ButtonLink>
       <CardContent>
-        <MovementStatement
-          months={data.statement}
-          month={data.month}
-          currency={data.currency}
-          monthLink={links.month}
-        />
+        <MonthStatement totals={data.movements} currency={data.currency} />
       </CardContent>
     </Card>
 

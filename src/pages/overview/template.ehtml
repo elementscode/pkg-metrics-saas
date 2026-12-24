@@ -3,12 +3,11 @@ import type { OverviewData, OverviewLinks } from "./index";
 import { redirect } from "@elements/app";
 import { Badge } from "@elements/ui/badge";
 import { ButtonLink } from "@elements/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@elements/ui/card";
+import { Card, CardContent } from "@elements/ui/card";
 import { PageHeader } from "@elements/ui/page-header";
 import { StatCard } from "@elements/ui/stat-card";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { TableFrame } from "@elements/ui/table-frame";
-import { TooltipInfo } from "@elements/ui/tooltip";
 import {
   changeTone,
   count,
@@ -26,7 +25,6 @@ import {
 import { ABOUT } from "../../metrics";
 import { ActiveTrial, TrialsDecided } from "../../models";
 import { CustomersChart } from "../../templates/customers-chart";
-import { MovementsChart } from "../../templates/movements-chart";
 import { MrrChart } from "../../templates/mrr-chart";
 
 /* The number on the trial conversion card. With no trial that ended in the
@@ -182,25 +180,12 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
       />
     </div>
 
-    <Card title="MRR by month" description={mrrChartNote(links)}>
-      <CardContent>
-        <MrrChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
-      </CardContent>
-    </Card>
-
     <div class="metrics-saas-panels">
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <span class="metrics-saas-title">
-              <span>MRR movements</span>
-              <TooltipInfo label="About MRR movements" content={ABOUT.movements} />
-            </span>
-          </CardTitle>
-          <CardDescription>New, expansion and reactivation add. Contraction and churn take away.</CardDescription>
-        </CardHeader>
+      <Card title="MRR by month" description={mrrChartNote(links)}>
+        <ButtonLink e:if={links.movement !== null} slot="action" variant="outline" size="sm"
+                    href={links.movement ?? ""}>View statement</ButtonLink>
         <CardContent>
-          <MovementsChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
+          <MrrChart months={data.months} onMonth={(month: string) => openMonth(data, links, month)} currency={data.overview.currency} />
         </CardContent>
       </Card>
 

@@ -1,0 +1,91 @@
+import "./style.css";
+import { Alert } from "@elements/ui/alert";
+import { TooltipInfo } from "@elements/ui/tooltip";
+import { statementSums } from "../../metrics";
+import { MrrTotals } from "../../models";
+import {
+  STATEMENT_LINES,
+  StatementLevel,
+  customersText,
+  statementFigure,
+  statementHasCents,
+} from "../../statement";
+
+/* One row of the statement as it is printed. */
+interface Row {
+  label: string;
+  about: string;
+  level: StatementLevel;
+
+  /* The figure, or "" for a heading. */
+  text: string;
+
+  /* The link to the customers of the row's movement: a query on the page
+     the browser is at, or "" for a row with no such list. */
+  href: string;
+
+  /* The customers behind an amount of money, as "12 customers", or "". */
+  customers: string;
+}
+
+function rows(totals: MrrTotals, currency: string): Row[] {
+  const cents = statementHasCents([totals]);
+
+  return STATEMENT_LINES.map((line) => {
+    const value = line.value === null ? null : line.value(totals);
+
+    return {
+      label: line.label,
+      about: line.about,
+      level: line.level,
+      text: value === null ? "" : statementFigure(line, value, cents, currency),
+      href: value === null || value === 0 || line.kind === "" ? "" : `?kind=${line.kind}`,
+      customers: line.customers === null ? "" : customersText(line.customers(totals)),
+    };
+  });
+}
+
+/**
+ * The movement of MRR in one month as a statement, one row to a line:
+ * starting MRR, what was added and what was taken away in parentheses, net
+ * new MRR and ending MRR, each amount with the count of customers behind
+ * it, then the same for the count of customers. totals is one month of
+ * what statementOf or mrrByMonth().map(totalsOf) returns.
+ *
+ * Each row's name has an info button with what the row counts. The figure
+ * of a movement is a query link, "?kind=new", which the month page reads
+ * to filter its table of customers. A statement that does not add up says
+ * so over the table.
+ */
+<MonthStatement (
+  totals: MrrTotals,
+  currency: string = "USD",
+  label: string = "MRR movement",
+)>
+  <div class="metrics-saas-month-statement-frame stack is-md">
+    <Alert
+      e:if={!statementSums(totals)}
+      variant="danger"
+      title="This statement does not add up."
+      description="Starting MRR plus net new MRR of a month is not its ending MRR."
+    />
+
+    <table class="metrics-saas-month-statement" aria-label={label}>
+      <tbody>
+        <tr e:for={row of rows(totals, currency)} class={`is-${row.level}`}>
+          <th scope="row">
+            <span class="metrics-saas-month-statement-name">
+              <span>{row.label}</span>
+              <TooltipInfo e:if={row.about !== ""} label={`About ${row.label}`} content={row.about} />
+            </span>
+          </th>
+          <td class="metrics-saas-month-statement-count">{row.customers}</td>
+          <td class="metrics-saas-month-statement-figure">
+            <a e:if={row.href !== ""} class="metrics-saas-month-statement-link" href={row.href}>{row.text}</a>
+            <span e:else>{row.text}</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</MonthStatement>

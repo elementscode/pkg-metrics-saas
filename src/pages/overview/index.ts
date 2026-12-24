@@ -60,10 +60,14 @@ export interface OverviewData {
  * as `links`. month returns the address the app routes the month page at
  * for a month, given the month as "2026-08". An app that does not route
  * the month page passes null: a click on a month of a chart then opens
- * nothing, and the movements table has no button to the month.
+ * nothing, and the movements table has no button to the month. movement is
+ * the address the app routes the movement page at, the chart and statement
+ * of the MRR movements by month, or null for an app that does not route
+ * it: the MRR chart then has no button to it.
  */
 export interface OverviewLinks {
   month: ((month: string) => string) | null;
+  movement: string | null;
 }
 
 function pageNumber(value: unknown): number {

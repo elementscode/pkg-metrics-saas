@@ -77,17 +77,18 @@ import { Overview } from "@elements/metrics-saas/pages/overview/template";
     <title>{data.title}</title>
   </head>
   <body>
-    <Overview {data} links={{ month: null }} />
+    <Overview {data} links={{ month: null, movement: null }} />
   </body>
 </html>
 ```
 
 With `month: null` a click on a month of a chart opens nothing and the
-movements table has no button to the month.
+movements table has no button to the month. With `movement: null` the MRR
+chart has no "View statement" button.
 
-The month page shows the movement of MRR as a statement, with a column for
-the month and for each of the eleven months before it, and lists the
-customers whose MRR changed in the month. Its wrapper page has the same two files, with `load` from
+The month page shows the movement of MRR in one month as a statement, from
+starting MRR to ending MRR, and lists the customers whose MRR changed in the
+month. Its wrapper page has the same two files, with `load` from
 `@elements/metrics-saas/pages/month`, the type `MonthData` and the tag
 `<Month>`. Its route line and its `links`:
 
@@ -103,12 +104,37 @@ app.route("/metrics/months/:month", metricsMonth);
   links={{
     overview: "/metrics",
     month: (month: string) => `/metrics/months/${month}`,
+    movement: "/metrics/movement",
     customer: null,
   }}
 />
 ```
 
-The same `month` function replaces the `null` of the overview page. `month`
+The movement page shows the MRR movements of the last twelve months as a
+chart, and under it as a statement with a column for each month. Its wrapper
+page has the same two files, with `load` from
+`@elements/metrics-saas/pages/movement`, the type `MovementData` and the tag
+`<Movement>`. Its route line and its `links`:
+
+```ts index.ts
+import metricsMovement from "#app/pages/metrics/movement";
+
+app.route("/metrics/movement", metricsMovement);
+```
+
+```ehtml app/pages/metrics/movement/template.ehtml
+<Movement
+  {data}
+  links={{
+    overview: "/metrics",
+    month: (month: string) => `/metrics/months/${month}`,
+  }}
+/>
+```
+
+The same `month` function replaces the `null` of the overview page, and
+`"/metrics/movement"` replaces its `movement: null`. An app that does not
+route the movement page passes `movement: null` to the month page too. `month`
 is given a month as `"2026-08"`. `customer` is the app's page for one
 customer and is given the customer's id, a UUID with `@elements/billing`.
 With `null` a customer's name is text with no link. An app that routes
@@ -120,6 +146,10 @@ billing's customer page at `/billing/customers/:id` passes
 - Path: `/metrics`
 - Label: "Metrics"
 - Icon: `trending-up`
+
+- Path: `/metrics/movement`
+- Label: "MRR Movement"
+- Icon: `list-ordered`
 
 ### Hooks
 
@@ -199,7 +229,8 @@ the `info` attribute of a `StatCard` of `@elements/ui`.
 
 | Template | Import | Attributes |
 |---|---|---|
-| `<MovementStatement>` | `@elements/metrics-saas/templates/movement-statement` | `months`, `month?`, `currency?`, `monthLink?`, `label?` |
+| `<MovementStatement>` | `@elements/metrics-saas/templates/movement-statement` | `months`, `currency?`, `monthLink?`, `label?` |
+| `<MonthStatement>` | `@elements/metrics-saas/templates/month-statement` | `totals`, `currency?`, `label?` |
 | `<MrrChart>` | `@elements/metrics-saas/templates/mrr-chart` | `months`, `currency?`, `onMonth?` |
 | `<MovementsChart>` | `@elements/metrics-saas/templates/movements-chart` | `months`, `currency?`, `onMonth?` |
 | `<CustomersChart>` | `@elements/metrics-saas/templates/customers-chart` | `months`, `onMonth?` |
@@ -207,10 +238,11 @@ the `info` attribute of a `StatCard` of `@elements/ui`.
 `months` is `MrrTotals[]`, which `mrrByMonth().map(totalsOf)` returns.
 `onMonth: (month: string) => unknown` is called with the month a person
 clicks. `<MovementStatement>` takes the same `months`, or the result of
-`statementOf`. `month` is the month whose column is set apart.
-`monthLink: (month: string) => string` returns the address of the app's
-month page, and with it each month's name and each movement's figure is a
-link.
+`statementOf`. `monthLink: (month: string) => string` returns the address of
+the app's month page, and with it each month's name and each movement's
+figure is a link. `<MonthStatement>` takes one month of `months` as `totals`
+and draws that month alone. The figure of each movement is the query link
+`?kind=new`, which the month page reads.
 
 ## Hooks
 
@@ -263,16 +295,24 @@ computed from them.
 | Folder | Tag | Data type | Links type | `load` checks |
 |---|---|---|---|---|
 | `pages/overview` | `<Overview>` | `OverviewData` | `OverviewLinks` | `MetricsSaasAction.Read` |
+| `pages/movement` | `<Movement>` | `MovementData` | `MovementLinks` | `MetricsSaasAction.Read` |
 | `pages/month` | `<Month>` | `MonthData` | `MonthLinks` | `MetricsSaasAction.Read`, then throws a `NotFoundError` when `req.params.month` is not a month that has a page |
 
 ```ts
 interface OverviewLinks {
+  month: ((month: string) => string) | null;
+  movement: string | null;
+}
+
+interface MovementLinks {
+  overview: string;
   month: ((month: string) => string) | null;
 }
 
 interface MonthLinks {
   overview: string;
   month: (month: string) => string;
+  movement: string | null;
   customer: ((id: string) => string) | null;
 }
 ```

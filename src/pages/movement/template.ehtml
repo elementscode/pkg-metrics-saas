@@ -1,0 +1,75 @@
+import "./style.css";
+import type { MovementData, MovementLinks } from "./index";
+import { redirect } from "@elements/app";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@elements/ui/card";
+import { Empty } from "@elements/ui/empty";
+import { PageHeader } from "@elements/ui/page-header";
+import { TooltipInfo } from "@elements/ui/tooltip";
+import { dayName } from "../../format";
+import { ABOUT } from "../../metrics";
+import { MovementStatement } from "../../templates/movement-statement";
+import { MovementsChart } from "../../templates/movements-chart";
+
+/* A click on a month of the chart opens that month's page, and nothing in
+   an app that passes no link to the month page. */
+function openMonth(links: MovementLinks, month: string): void {
+  if (links.month === null) {
+    return;
+  }
+
+  redirect(links.month(month));
+}
+
+/* The line under the chart's title. It names the click only when a click
+   opens a page. */
+function chartNote(links: MovementLinks): string {
+  const note = "New, expansion and reactivation add. Contraction and churned take away.";
+
+  return links.month === null ? note : `${note} Click a month to open it.`;
+}
+
+/**
+ * The whole content of the movement page: the way back to the metrics, the
+ * movements of MRR by month as stacked bars, and under them the statement
+ * with a column for each of the same months. data is what the page's load
+ * function returns. links gives the address of the overview page and of a
+ * month's page in the app. With links.month null no bar, month or figure
+ * opens a month.
+ */
+<Movement (
+  data: MovementData,
+  links: MovementLinks,
+)>
+  <div class="metrics-saas-movement stack is-xl">
+    <PageHeader
+      title={data.title}
+      description={`What moved monthly recurring revenue in each month, as of ${dayName(data.asOf)}.`}
+      backHref={links.overview}
+      backText="Metrics"
+    />
+
+    <Empty e:if={data.months.length === 0} variant="outline" class="flex-none"
+           title="No subscription yet." description="The months appear here once a customer has a subscription." />
+
+    <Card e:if={data.months.length > 0} class={links.month === null ? "" : "metrics-saas-movement-chart"}>
+      <CardHeader>
+        <CardTitle>
+          <span class="metrics-saas-title">
+            <span>MRR movements by month</span>
+            <TooltipInfo label="About MRR movements" content={ABOUT.movements} />
+          </span>
+        </CardTitle>
+        <CardDescription>{chartNote(links)}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <MovementsChart months={data.months} onMonth={(month: string) => openMonth(links, month)} currency={data.currency} />
+      </CardContent>
+    </Card>
+
+    <Card e:if={data.months.length > 0} title="Statement" description="Starting MRR plus net new MRR is ending MRR.">
+      <CardContent>
+        <MovementStatement months={data.months} currency={data.currency} monthLink={links.month} />
+      </CardContent>
+    </Card>
+  </div>
+</Movement>

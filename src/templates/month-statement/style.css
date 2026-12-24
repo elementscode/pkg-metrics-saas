@@ -1,0 +1,105 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* One column of a printed statement: it is as wide as a column of
+     figures reads well, and never stretched across a wide page. */
+  .metrics-saas-month-statement-frame {
+    max-width: 32rem;
+  }
+
+  .metrics-saas-month-statement {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+  }
+
+  .metrics-saas-month-statement th,
+  .metrics-saas-month-statement td {
+    padding: var(--space-2) 0;
+    border: 0;
+    background: none;
+    color: var(--ink-soft);
+    font-weight: var(--weight-regular);
+    text-align: start;
+    vertical-align: baseline;
+  }
+
+  /* A figure stays on one line with clear room before it, in numerals of
+     one width so the figures of the column end at one edge. */
+  .metrics-saas-month-statement td {
+    padding-inline-start: var(--space-4);
+    text-align: end;
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+
+  .metrics-saas-month-statement .metrics-saas-month-statement-figure {
+    color: var(--ink);
+  }
+
+  /* The count of customers behind an amount, quieter than the amount. */
+  .metrics-saas-month-statement .metrics-saas-month-statement-count {
+    color: var(--ink-dim);
+    font-size: var(--text-xs);
+  }
+
+  /* A row's name with its info button after it. The name takes the rest of
+     the row and wraps when it is longer. */
+  .metrics-saas-month-statement-name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+  }
+
+  /* A line is set in under the heading of its block. */
+  .metrics-saas-month-statement .is-line th {
+    padding-inline-start: var(--space-3);
+  }
+
+  /* A figure links to the customers behind it. It reads as the statement's
+     own text until the pointer is on it. */
+  .metrics-saas-month-statement-link {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .metrics-saas-month-statement-link:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+
+  /* The heading of a block: MRR, then the customers. */
+  .metrics-saas-month-statement .is-heading th {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .metrics-saas-month-statement .is-heading:not(:first-child) th,
+  .metrics-saas-month-statement .is-heading:not(:first-child) td {
+    padding-top: var(--space-5);
+  }
+
+  /* A rule over net new MRR closes the lines it adds up. */
+  .metrics-saas-month-statement .is-subtotal th,
+  .metrics-saas-month-statement .is-subtotal td {
+    border-top: 1px solid var(--rule-strong);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* The total of a block, set off the way a ledger sets it off. */
+  .metrics-saas-month-statement .is-total th,
+  .metrics-saas-month-statement .is-total td {
+    border-top: 3px double var(--rule-strong);
+    color: var(--ink);
+    font-weight: var(--weight-bold);
+  }
+
+  /* The count beside a total stays quiet. */
+  .metrics-saas-month-statement .is-total .metrics-saas-month-statement-count {
+    color: var(--ink-dim);
+    font-weight: var(--weight-regular);
+  }
+}

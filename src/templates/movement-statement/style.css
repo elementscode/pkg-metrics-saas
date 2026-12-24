@@ -72,16 +72,6 @@
     white-space: normal;
   }
 
-  /* The month the page is about is set apart from the months before it. */
-  .metrics-saas-statement.table-container .metrics-saas-statement-current {
-    background: var(--item-highlight);
-    color: var(--ink);
-  }
-
-  .metrics-saas-statement.table-container thead .metrics-saas-statement-current {
-    font-weight: var(--weight-semibold);
-  }
-
   /* A figure links to the customers behind it, and a month to its page.
      Each reads as the statement's own text until the pointer is on it. */
   .metrics-saas-statement-link {

@@ -4,6 +4,9 @@ import { at, change, subscription, trialing } from "./fixtures";
 import { MetricChange, MetricStatus, MetricSubscription, MetricsSaasAction } from "./models";
 import loadMonth from "./pages/month";
 import { Month as MonthPage } from "./pages/month/template";
+import loadMovement from "./pages/movement";
+import { Movement as MovementPage } from "./pages/movement/template";
+import { netNewMrrOf, statementSums } from "./metrics";
 import loadOverview from "./pages/overview";
 import { Overview as OverviewPage } from "./pages/overview/template";
 
@@ -11,11 +14,14 @@ import { Overview as OverviewPage } from "./pages/overview/template";
 const RES = {} as Response;
 
 /* The links of each page, as an app's wrapper template passes them. */
-const OVERVIEW_LINKS = { month: (month: string) => `/numbers/of/${month}` };
+const OVERVIEW_LINKS = { month: (month: string) => `/numbers/of/${month}`, movement: "/numbers/statement" };
+
+const MOVEMENT_LINKS = { overview: "/numbers", month: (month: string) => `/numbers/of/${month}` };
 
 const MONTH_LINKS = {
   overview: "/numbers",
   month: (month: string) => `/numbers/of/${month}`,
+  movement: "/numbers/statement",
   customer: (id: string) => `/people/${id}`,
 };
 
@@ -137,8 +143,10 @@ test("metrics-saas", () => {
     equal(page.includes("$6,000"), true);
     equal(page.includes("Revenue at risk"), true);
 
-    // The one link to another page is to this month's page, from the app's links.
-    equal(appLinks(page), [`/numbers/of/${data.movements.month}`]);
+    // The links to another page are to the movement page and to this
+    // month's page, from the app's links.
+    equal(appLinks(page), ["/numbers/statement", `/numbers/of/${data.movements.month}`]);
+    equal(page.includes("View statement"), true);
     equal(page.includes("1 past due"), true);
     equal(page.includes("MRR by month"), true);
     equal(page.includes("No movements this month."), true);
@@ -207,7 +215,7 @@ test("metrics-saas", () => {
     equal(hrefsOf(page).includes("?pastDue=2"), true);
     equal(hrefsOf(page).includes("?page=2"), true);
     equal(page.includes("Showing 26 to 30 of 30"), true);
-    equal(appLinks(page), [`/numbers/of/${second.movements.month}`]);
+    equal(appLinks(page), ["/numbers/statement", `/numbers/of/${second.movements.month}`]);
   });
 
   test("the month page's load is not found for a month that has no page", async () => {
@@ -267,33 +275,28 @@ test("metrics-saas", () => {
     equal(page.includes("Team plan, $250 a month \u00d7 2"), true);
     equal(page.includes("2 customers"), true);
 
-    // The statement has a column for each month from the first subscription
-    // to March, and each column adds up.
-    equal(data.statement.map((each) => each.month), ["2025-11", "2025-12", "2026-01", "2026-02", "2026-03"]);
-    equal(data.statement.map((each) => each.endCents), [25000, 25000, 25000, 25000, 100000]);
+    // The statement is of March alone and adds up: $250 at the start, $750
+    // new from two customers, $1,000 from three customers at the end.
+    equal(statementSums(m), true);
+    equal([m.startCents + netNewMrrOf(m), m.startCustomers + m.newCustomers], [100000, 3]);
     equal(page.includes("This statement does not add up."), false);
+    equal(page.includes("Starting MRR"), true);
     equal(page.includes("Ending MRR"), true);
+    equal(page.includes("$750"), true);
+    equal(page.includes("3 customers"), true);
 
-    // A figure of March's own column filters the table of this page.
-    equal(hrefsOf(page).includes("?kind=new"), true);
+    // The figure of a movement filters the table of this page, and a
+    // movement of nothing has no link.
+    equal(hrefsOf(page).filter((href) => href.startsWith("?kind=")), ["?kind=new", "?kind=new"]);
 
     // Every link to another page comes from the app's links: the way back,
-    // the month before, the month after, each earlier month of the
-    // statement, November's new MRR and new customers, and each customer.
-    const statementLinks = [
-      "/numbers/of/2025-11",
-      "/numbers/of/2025-12",
-      "/numbers/of/2026-01",
-      "/numbers/of/2026-02",
-      "/numbers/of/2025-11?kind=new",
-      "/numbers/of/2025-11?kind=new",
-    ];
-
+    // the month before, the month after, the statement of every month and
+    // each customer.
     equal(appLinks(page), [
       "/numbers",
       "/numbers/of/2026-02",
       "/numbers/of/2026-04",
-      ...statementLinks,
+      "/numbers/statement",
       "/people/third",
       "/people/second",
     ]);
@@ -302,12 +305,99 @@ test("metrics-saas", () => {
     equal(page.includes("<form"), true);
     equal(page.includes("action="), false);
 
-    // With no link to a customer's page each name is written with no link.
-    const plain = new MonthPage({ data, links: { ...MONTH_LINKS, customer: null } }).toHtml();
+    // With no link to a customer's page each name is written with no link,
+    // and with no link to the movement page the statement has no button to it.
+    const plain = new MonthPage({ data, links: { ...MONTH_LINKS, movement: null, customer: null } }).toHtml();
 
-    equal(appLinks(plain), ["/numbers", "/numbers/of/2026-02", "/numbers/of/2026-04", ...statementLinks]);
+    equal(appLinks(plain), ["/numbers", "/numbers/of/2026-02", "/numbers/of/2026-04"]);
+    equal(plain.includes("All months"), false);
     equal(plain.includes("<span>third</span>"), true);
     equal(plain.includes("<span>second</span>"), true);
+  });
+
+  test("the first month links to no month before it, and the month that is running to none after it", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
+
+    paying(rows, "first", "2025-11-03");
+    serve(rows);
+
+    const first = loadMonth(request({}, { month: "2025-11" }), RES);
+    const firstPage = new MonthPage({ data: first, links: MONTH_LINKS }).toHtml();
+
+    equal([first.previousMonth, first.nextMonth], [null, "2025-12"]);
+    equal(firstPage.includes('rel="prev"'), false);
+    equal(appLinks(firstPage), ["/numbers", "/numbers/of/2025-12", "/numbers/statement", "/people/first"]);
+
+    const running = new Date().toISOString().slice(0, 7);
+    const last = loadMonth(request({}, { month: running }), RES);
+    const lastPage = new MonthPage({ data: last, links: MONTH_LINKS }).toHtml();
+
+    equal([last.nextMonth, last.current], [null, true]);
+    equal(lastPage.includes('rel="next"'), false);
+    equal(appLinks(lastPage), ["/numbers", `/numbers/of/${last.previousMonth}`, "/numbers/statement"]);
+    equal(statementSums(last.movements), true);
+  });
+
+  test("the movement page's load asks for MetricsSaasAction.Read and stops when the hook throws", async () => {
+    const asked: MetricsSaasAction[] = [];
+
+    configure({}, {
+      authorize: (action) => {
+        asked.push(action);
+
+        throw new Error("refused");
+      },
+    });
+
+    equal((await thrown(() => loadMovement(request(), RES)))?.message, "refused");
+    equal(asked, [MetricsSaasAction.Read]);
+  });
+
+  test("the movement page has a column for each month, each adds up, and every link is the app's", () => {
+    const rows: Rows = { subscriptions: [], changes: [] };
+    const running = new Date().toISOString().slice(0, 7);
+
+    paying(rows, "first", `${running}-01`);
+    serve(rows);
+
+    const data = loadMovement(request(), RES);
+
+    // One customer who started this month: one month, $250 new.
+    equal(data.title, "MRR Movement");
+    equal(data.months.map((each) => each.month), [running]);
+    equal([data.months[0].startCents, data.months[0].newCents, data.months[0].endCents], [0, 25000, 25000]);
+    equal(data.months.every(statementSums), true);
+
+    const page = new MovementPage({ data, links: MOVEMENT_LINKS }).toHtml();
+
+    equal(page.includes("MRR Movement</h1>"), true);
+    equal(page.includes("This statement does not add up."), false);
+    equal(page.includes("Net new MRR"), true);
+
+    // The way back, the month's name, its new MRR and its new customers.
+    equal(appLinks(page), [
+      "/numbers",
+      `/numbers/of/${running}`,
+      `/numbers/of/${running}?kind=new`,
+      `/numbers/of/${running}?kind=new`,
+    ]);
+
+    // With no link to the month page nothing opens a month.
+    const plain = new MovementPage({ data, links: { ...MOVEMENT_LINKS, month: null } }).toHtml();
+
+    equal(appLinks(plain), ["/numbers"]);
+    equal(plain.includes("Click a month to open it."), false);
+  });
+
+  test("the movement page with no subscription says so and draws no statement", () => {
+    serve({ subscriptions: [], changes: [] });
+
+    const data = loadMovement(request(), RES);
+    const page = new MovementPage({ data, links: MOVEMENT_LINKS }).toHtml();
+
+    equal(data.months, []);
+    equal(page.includes("No subscription yet."), true);
+    equal(page.includes("Ending MRR"), false);
   });
 
   test("the overview page with no link to the month page draws no link to a month", () => {
@@ -318,9 +408,10 @@ test("metrics-saas", () => {
 
     const data = loadOverview(request(), RES);
     const linked = new OverviewPage({ data, links: OVERVIEW_LINKS }).toHtml();
-    const plain = new OverviewPage({ data, links: { month: null } }).toHtml();
+    const plain = new OverviewPage({ data, links: { month: null, movement: null } }).toHtml();
 
-    equal(appLinks(linked), [`/numbers/of/${data.movements.month}`]);
+    equal(appLinks(linked), ["/numbers/statement", `/numbers/of/${data.movements.month}`]);
+    equal(plain.includes("View statement"), false);
     equal(linked.includes("Click a month to see what moved it."), true);
 
     equal(appLinks(plain), []);
