@@ -1,6 +1,7 @@
 {
   name: "@elements/metrics-saas",
   description: "Subscription revenue metrics for a SaaS business: monthly recurring revenue (MRR) and its movements by month, churn, net revenue retention, lifetime value, trials and revenue at risk, on two pages.",
+  keywords: ["nrr", "ltv", "arpu", "kpis", "dashboard", "analytics"],
   version: "0.1.0",
 
   package: {
