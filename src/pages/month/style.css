@@ -20,6 +20,17 @@
     align-items: stretch;
   }
 
+  /* A customer's email, on one line. An email longer than a part of the
+     window's width that leaves room for the plans and the change ends in
+     an ellipsis, and the whole of it is the cell's title. */
+  .metrics-saas-month-email {
+    display: block;
+    max-width: clamp(9rem, 16vw, 26rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* With less than about 900px they stack, MRR first. */
   @container (max-width: 56rem) {
     .metrics-saas-month-statements {

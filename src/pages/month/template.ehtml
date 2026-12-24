@@ -222,15 +222,17 @@ function rates(data: MonthData): Rate[] {
           </thead>
           <tbody>
             <tr e:for={each of data.moved.rows} e:key={(each) => each.customerId}>
-              <TableCell>
+              <TableCell wrap>
                 <a e:if={links.customer !== null} class="link-action"
                    href={links.customer?.(each.customerId)}>{each.customerName || each.customerEmail || each.customerId}</a>
                 <span e:if={links.customer === null}>{each.customerName || each.customerEmail || each.customerId}</span>
               </TableCell>
-              <TableCell>{each.customerEmail}</TableCell>
+              <TableCell>
+                <span class="metrics-saas-month-email" title={each.customerEmail}>{each.customerEmail}</span>
+              </TableCell>
               <TableCell><Badge variant={kindLook(each.kind)}>{kindName(each.kind)}</Badge></TableCell>
-              <TableCell>{plansHeld(each.before, data.currency)}</TableCell>
-              <TableCell>{plansHeld(each.after, data.currency)}</TableCell>
+              <TableCell wrap>{plansHeld(each.before, data.currency)}</TableCell>
+              <TableCell wrap>{plansHeld(each.after, data.currency)}</TableCell>
               <TableCell align="end">{change(data, each.changeCents)}</TableCell>
             </tr>
           </tbody>
