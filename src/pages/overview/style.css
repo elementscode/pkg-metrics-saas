@@ -16,6 +16,25 @@
     cursor: pointer;
   }
 
+  /* The eight numbers are two to a row, and four to a row in a window wide
+     enough for four, so every row is full. On a phone each has its own
+     row. */
+  .metrics-saas-stats.stat-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (min-width: 72rem) {
+    .metrics-saas-stats.stat-cards {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 30rem) {
+    .metrics-saas-stats.stat-cards {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   @media (max-width: 60rem) {
     .metrics-saas-panels {
       grid-template-columns: minmax(0, 1fr);

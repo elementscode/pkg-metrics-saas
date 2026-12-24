@@ -115,7 +115,7 @@ function pageQuery(data: OverviewData, table: TableName, page: number): string {
   <div class="metrics-saas stack is-xl">
     <PageHeader title={data.title} description={`Recurring revenue as of ${dayName(data.overview.asOf)}.`} />
 
-    <div class="stat-cards">
+    <div class="stat-cards metrics-saas-stats">
       <StatCard
         label="MRR"
         info={ABOUT.mrr}
