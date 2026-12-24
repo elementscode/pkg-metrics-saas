@@ -35,18 +35,21 @@ import * as auth from "@elements/auth";
 import * as metricsSaas from "@elements/metrics-saas";
 import { MetricsSaasAction } from "@elements/metrics-saas/models";
 
+/** @server */
+export function authorizeMetricsSaas(action: MetricsSaasAction): boolean {
+  switch (action) {
+    case MetricsSaasAction.Read:
+      auth.requireRoles(["finance"]);
+
+      return true;
+
+    default:
+      return false;
+  }
+}
+
 metricsSaas.configure({}, {
-  authorize: (action) => {
-    switch (action) {
-      case MetricsSaasAction.Read:
-        auth.requireRoles(["finance"]);
-
-        return true;
-
-      default:
-        return false;
-    }
-  },
+  authorize: authorizeMetricsSaas,
   subscriptions: () => [],
   subscriptionChanges: () => [],
 });
@@ -203,7 +206,7 @@ The package awaits each hook, and calls `subscriptions` and
 
 | Hook | Type | Returns |
 |---|---|---|
-| `authorize` | `(action: MetricsSaasAction) => boolean \| Promise<boolean>` | Only `true` allows the action. Any other value, and no hook, throw `ForbiddenError`. An error the hook throws is thrown on unchanged. With nobody signed in the package throws `ForbiddenError` and does not call the hook. |
+| `authorize` | `(action: MetricsSaasAction) => boolean \| Promise<boolean>` | Only `true` allows the action. Any other value, and no hook, throw `ForbiddenError`. An error the hook throws is thrown on unchanged. With nobody signed in the package throws `AuthError`, which an app's guard sends to sign in, and does not call the hook. |
 | `subscriptions` | `() => MetricSubscription[] \| Promise<MetricSubscription[]>` | Every subscription as it is now. |
 | `subscriptionChanges` | `() => MetricChange[] \| Promise<MetricChange[]>` | One row for each subscription when it was added, and one each time its status, price or quantity changed. A row describes the subscription from `occurredAt` until the next row of the same subscription. |
 
