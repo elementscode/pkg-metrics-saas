@@ -1,3 +1,5 @@
+![The metrics page: MRR, ARR, paying customers, ARPU, net revenue retention, churn, trial conversion and revenue at risk, with charts by month.](.github/metrics-saas.png)
+
 # @elements/metrics-saas
 
 The numbers of a subscription business: monthly recurring revenue (MRR), the
@@ -7,7 +9,13 @@ that show them. The app passes two hooks that return the subscriptions and
 their history, each row with `recurringCents`, the amount the row adds to
 recurring revenue per month. The package adds those amounts up.
 
-Its page: https://elements.dev/packages/@elements/metrics-saas
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/metrics-saas
+```
+
+Or tell your agent to add `@elements/metrics-saas` to your app.
 
 Money is an integer number of cents. A day is written `"2026-12-22"`, a
 month `"2026-12"`, and a rate is a fraction: `0.05` is 5%.
